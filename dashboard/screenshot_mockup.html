@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VM Migration Dashboard - VMware to OpenShift Virtualization</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #0f172a;
+            --bg-secondary: #1e293b;
+            --bg-card: #1e293b;
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --accent-blue: #3b82f6;
+            --accent-green: #22c55e;
+            --accent-red: #ef4444;
+            --accent-yellow: #eab308;
+            --accent-purple: #a855f7;
+            --accent-orange: #f97316;
+            --border-color: #334155;
+        }
+        body {
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+        .navbar {
+            background: var(--bg-secondary) !important;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .navbar-brand { font-weight: 700; letter-spacing: -0.5px; }
+        .stat-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 24px;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .stat-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(0,0,0,0.3);
+        }
+        .stat-card .stat-icon {
+            width: 48px; height: 48px;
+            border-radius: 12px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 20px;
+        }
+        .stat-card .stat-value {
+            font-size: 32px;
+            font-weight: 800;
+            line-height: 1;
+            margin: 8px 0 4px;
+        }
+        .stat-card .stat-label {
+            color: var(--text-secondary);
+            font-size: 13px;
+            font-weight: 500;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .card-panel {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        .card-panel .card-header {
+            background: transparent;
+            border-bottom: 1px solid var(--border-color);
+            padding: 16px 20px;
+            font-weight: 600;
+            font-size: 15px;
+            color: var(--text-primary);
+        }
+        .table-dark-custom {
+            --bs-table-bg: transparent;
+            --bs-table-color: var(--text-primary);
+            --bs-table-border-color: var(--border-color);
+            margin: 0;
+        }
+        .table-dark-custom thead th {
+            background: rgba(0,0,0,0.2);
+            border-bottom: 2px solid var(--border-color);
+            font-weight: 600;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--text-secondary);
+            padding: 12px 16px;
+        }
+        .table-dark-custom tbody td {
+            padding: 12px 16px;
+            vertical-align: middle;
+            font-size: 14px;
+        }
+        .table-dark-custom tbody tr:hover {
+            background: rgba(59, 130, 246, 0.05);
+        }
+        .badge-status {
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+        .badge-completed { background: rgba(34,197,94,0.15); color: var(--accent-green); }
+        .badge-migrating, .badge-starting, .badge-preparing {
+            background: rgba(59,130,246,0.15); color: var(--accent-blue);
+        }
+        .badge-failed { background: rgba(239,68,68,0.15); color: var(--accent-red); }
+        .badge-pending { background: rgba(234,179,8,0.15); color: var(--accent-yellow); }
+        .badge-rolled_back { background: rgba(249,115,22,0.15); color: var(--accent-orange); }
+        .badge-passed { background: rgba(34,197,94,0.15); color: var(--accent-green); }
+        .chart-container {
+            position: relative;
+            height: 250px;
+        }
+        .event-timeline {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        .event-item {
+            padding: 10px 16px;
+            border-left: 3px solid var(--border-color);
+            margin-left: 8px;
+            margin-bottom: 2px;
+        }
+        .event-item.event-completed { border-left-color: var(--accent-green); }
+        .event-item.event-failed { border-left-color: var(--accent-red); }
+        .event-item.event-migrating, .event-item.event-starting { border-left-color: var(--accent-blue); }
+        .event-item .event-time { font-size: 11px; color: var(--text-secondary); }
+        .event-item .event-msg { font-size: 13px; }
+        .vm-name-cell { font-weight: 600; }
+        .refresh-indicator {
+            width: 8px; height: 8px;
+            background: var(--accent-green);
+            border-radius: 50%;
+            display: inline-block;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+        /* --- AI Assistant Chat Panel --- */
+        .ai-chat-toggle {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            width: 56px; height: 56px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            border: none;
+            color: white;
+            font-size: 24px;
+            cursor: pointer;
+            box-shadow: 0 4px 20px rgba(99,102,241,0.4);
+            z-index: 1000;
+            transition: transform 0.2s;
+        }
+        .ai-chat-toggle:hover { transform: scale(1.1); }
+        .ai-chat-panel {
+            position: fixed;
+            bottom: 92px;
+            right: 24px;
+            width: 420px;
+            height: 560px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            display: none;
+            flex-direction: column;
+            z-index: 999;
+            box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+        .ai-chat-panel.open { display: flex; }
+        .ai-chat-header {
+            padding: 14px 18px;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            color: white;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .ai-chat-header .badge { background: rgba(255,255,255,0.2); font-size: 10px; }
+        .ai-chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .ai-msg {
+            max-width: 88%;
+            padding: 10px 14px;
+            border-radius: 12px;
+            font-size: 13px;
+            line-height: 1.5;
+            word-wrap: break-word;
+            white-space: pre-wrap;
+        }
+        .ai-msg.user {
+            align-self: flex-end;
+            background: #6366f1;
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+        .ai-msg.assistant {
+            align-self: flex-start;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            border: 1px solid var(--border-color);
+            border-bottom-left-radius: 4px;
+        }
+        .ai-msg.system {
+            align-self: center;
+            background: transparent;
+            color: var(--text-secondary);
+            font-size: 11px;
+            padding: 4px;
+        }
+        .ai-chat-input {
+            padding: 12px;
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            gap: 8px;
+        }
+        .ai-chat-input input {
+            flex: 1;
+            background: var(--bg-primary);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 8px 12px;
+            color: var(--text-primary);
+            font-size: 13px;
+            outline: none;
+        }
+        .ai-chat-input input:focus { border-color: #6366f1; }
+        .ai-chat-input button {
+            background: #6366f1;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            padding: 8px 14px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .filter-bar {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 12px 16px;
+        }
+        .filter-bar .form-select, .filter-bar .form-control {
+            background: var(--bg-primary);
+            border-color: var(--border-color);
+            color: var(--text-primary);
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <!-- Navbar -->
+    <nav class="navbar navbar-dark px-4">
+        <div class="d-flex align-items-center gap-3">
+            <i class="fas fa-server text-primary"></i>
+            <span class="navbar-brand mb-0">VM Migration Dashboard</span>
+            <span class="badge bg-dark border border-secondary">VMware &rarr; OpenShift Virtualization</span>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+            <span class="refresh-indicator"></span>
+            <small class="text-secondary">Auto-refresh: <span id="refreshTimer">30</span>s</small>
+            <button class="btn btn-sm btn-outline-light">
+                <i class="fas fa-sync-alt"></i> Refresh
+            </button>
+        </div>
+    </nav>
+
+    <div class="container-fluid px-4 py-4">
+        <!-- Stats Row -->
+        <div class="row g-3 mb-4">
+            <div class="col-xl-2 col-md-4 col-6">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background:rgba(59,130,246,0.15);color:var(--accent-blue)">
+                        <i class="fas fa-cubes"></i>
+                    </div>
+                    <div class="stat-value">24</div>
+                    <div class="stat-label">Total VMs</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-6">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background:rgba(34,197,94,0.15);color:var(--accent-green)">
+                        <i class="fas fa-check-circle"></i>
+                    </div>
+                    <div class="stat-value">14</div>
+                    <div class="stat-label">Migrated</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-6">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background:rgba(59,130,246,0.15);color:var(--accent-blue)">
+                        <i class="fas fa-spinner fa-spin"></i>
+                    </div>
+                    <div class="stat-value">3</div>
+                    <div class="stat-label">In Progress</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-6">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background:rgba(234,179,8,0.15);color:var(--accent-yellow)">
+                        <i class="fas fa-clock"></i>
+                    </div>
+                    <div class="stat-value">5</div>
+                    <div class="stat-label">Pending</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-6">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background:rgba(239,68,68,0.15);color:var(--accent-red)">
+                        <i class="fas fa-times-circle"></i>
+                    </div>
+                    <div class="stat-value">1</div>
+                    <div class="stat-label">Failed</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-6">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background:rgba(168,85,247,0.15);color:var(--accent-purple)">
+                        <i class="fas fa-shield-alt"></i>
+                    </div>
+                    <div class="stat-value">12</div>
+                    <div class="stat-label">Validated</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Charts Row -->
+        <div class="row g-3 mb-4">
+            <div class="col-xl-4 col-lg-6">
+                <div class="card-panel h-100">
+                    <div class="card-header"><i class="fas fa-chart-pie me-2"></i>Migration Status</div>
+                    <div class="card-body p-3">
+                        <div class="chart-container">
+                            <canvas id="statusChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-xl-4 col-lg-6">
+                <div class="card-panel h-100">
+                    <div class="card-header"><i class="fas fa-chart-bar me-2"></i>Migration Progress</div>
+                    <div class="card-body p-3">
+                        <div class="chart-container">
+                            <canvas id="progressChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-xl-4 col-lg-12">
+                <div class="card-panel h-100">
+                    <div class="card-header"><i class="fas fa-stream me-2"></i>Recent Activity</div>
+                    <div class="card-body p-0">
+                        <div class="event-timeline">
+                            <div class="event-item event-completed">
+                                <div class="event-time">2026-04-05 14:32:18</div>
+                                <div class="event-msg"><strong>web-server-03</strong> - Migration completed successfully</div>
+                            </div>
+                            <div class="event-item event-completed">
+                                <div class="event-time">2026-04-05 14:30:45</div>
+                                <div class="event-msg"><strong>web-server-03</strong> - Post-migration validation passed</div>
+                            </div>
+                            <div class="event-item event-migrating">
+                                <div class="event-time">2026-04-05 14:28:12</div>
+                                <div class="event-msg"><strong>app-server-04</strong> - Disk conversion in progress (68%)</div>
+                            </div>
+                            <div class="event-item event-starting">
+                                <div class="event-time">2026-04-05 14:25:00</div>
+                                <div class="event-msg"><strong>db-replica-02</strong> - Migration started, creating MTV plan</div>
+                            </div>
+                            <div class="event-item event-completed">
+                                <div class="event-time">2026-04-05 14:18:33</div>
+                                <div class="event-msg"><strong>web-server-02</strong> - ServiceNow CR CHG0041892 closed</div>
+                            </div>
+                            <div class="event-item event-failed">
+                                <div class="event-time">2026-04-05 14:10:07</div>
+                                <div class="event-msg"><strong>legacy-app-01</strong> - Migration failed: incompatible disk format</div>
+                            </div>
+                            <div class="event-item event-completed">
+                                <div class="event-time">2026-04-05 13:55:22</div>
+                                <div class="event-msg"><strong>SYSTEM</strong> - Discovered 24 VMs from vCenter vcsa.lab.local</div>
+                            </div>
+                            <div class="event-item event-starting">
+                                <div class="event-time">2026-04-05 13:48:15</div>
+                                <div class="event-msg"><strong>monitoring-01</strong> - Pre-migration snapshot created</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Progress Bar -->
+        <div class="card-panel mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span><i class="fas fa-tasks me-2"></i>Overall Migration Progress</span>
+                <span class="badge bg-primary">58.3%</span>
+            </div>
+            <div class="card-body p-3">
+                <div class="progress" style="height: 24px; background: var(--bg-primary); border-radius: 12px;">
+                    <div class="progress-bar bg-success" role="progressbar" style="width: 58.3%"></div>
+                    <div class="progress-bar bg-primary" role="progressbar" style="width: 12.5%"></div>
+                    <div class="progress-bar bg-danger" role="progressbar" style="width: 4.2%"></div>
+                </div>
+                <div class="d-flex justify-content-between mt-2">
+                    <small class="text-secondary">
+                        <span class="badge bg-success me-1">&nbsp;</span>Migrated
+                        <span class="badge bg-primary ms-2 me-1">&nbsp;</span>In Progress
+                        <span class="badge bg-danger ms-2 me-1">&nbsp;</span>Failed
+                        <span class="badge bg-secondary ms-2 me-1">&nbsp;</span>Pending
+                    </small>
+                    <small class="text-secondary">14 of 24 VMs migrated</small>
+                </div>
+            </div>
+        </div>
+
+        <!-- Filter Bar -->
+        <div class="filter-bar mb-3 d-flex gap-3 align-items-center flex-wrap">
+            <div class="d-flex align-items-center gap-2">
+                <i class="fas fa-filter text-secondary"></i>
+                <select class="form-select form-select-sm" style="width: 150px;">
+                    <option value="">All Status</option>
+                    <option value="completed">Completed</option>
+                    <option value="migrating">Migrating</option>
+                    <option value="pending">Pending</option>
+                    <option value="failed">Failed</option>
+                </select>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <i class="fas fa-search text-secondary"></i>
+                <input type="text" class="form-control form-control-sm" placeholder="Search VM name..." style="width: 200px;">
+            </div>
+            <div class="ms-auto text-secondary" style="font-size:13px;">
+                Showing 12 VMs
+            </div>
+        </div>
+
+        <!-- VM Table -->
+        <div class="card-panel mb-4">
+            <div class="table-responsive">
+                <table class="table table-dark-custom">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>VM Name</th>
+                            <th>Guest OS</th>
+                            <th>CPU</th>
+                            <th>Memory</th>
+                            <th>Disk</th>
+                            <th>Source (VMware)</th>
+                            <th>Destination (OCP-V)</th>
+                            <th>Migration Status</th>
+                            <th>Validation</th>
+                            <th>SNOW CR</th>
+                            <th>Last Updated</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>1</td>
+                            <td class="vm-name-cell">web-server-01</td>
+                            <td>RHEL 9.2</td>
+                            <td>4 vCPU</td>
+                            <td>8192 MB</td>
+                            <td>80 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node01.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.1.101</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> 172.30.5.12</div>
+                            </td>
+                            <td><span class="badge-status badge-completed">completed</span></td>
+                            <td><span class="badge-status badge-passed">passed</span></td>
+                            <td>CHG0041885</td>
+                            <td><small>2026-04-05 11:22:45</small></td>
+                        </tr>
+                        <tr>
+                            <td>2</td>
+                            <td class="vm-name-cell">web-server-02</td>
+                            <td>RHEL 9.2</td>
+                            <td>4 vCPU</td>
+                            <td>8192 MB</td>
+                            <td>80 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node01.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.1.102</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> 172.30.5.13</div>
+                            </td>
+                            <td><span class="badge-status badge-completed">completed</span></td>
+                            <td><span class="badge-status badge-passed">passed</span></td>
+                            <td>CHG0041892</td>
+                            <td><small>2026-04-05 14:18:33</small></td>
+                        </tr>
+                        <tr>
+                            <td>3</td>
+                            <td class="vm-name-cell">web-server-03</td>
+                            <td>RHEL 8.8</td>
+                            <td>2 vCPU</td>
+                            <td>4096 MB</td>
+                            <td>60 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node02.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.1.103</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> 172.30.5.14</div>
+                            </td>
+                            <td><span class="badge-status badge-completed">completed</span></td>
+                            <td><span class="badge-status badge-passed">passed</span></td>
+                            <td>CHG0041901</td>
+                            <td><small>2026-04-05 14:32:18</small></td>
+                        </tr>
+                        <tr>
+                            <td>4</td>
+                            <td class="vm-name-cell">app-server-01</td>
+                            <td>RHEL 9.3</td>
+                            <td>8 vCPU</td>
+                            <td>16384 MB</td>
+                            <td>200 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node01.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.2.50</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> 172.30.5.20</div>
+                            </td>
+                            <td><span class="badge-status badge-completed">completed</span></td>
+                            <td><span class="badge-status badge-passed">passed</span></td>
+                            <td>CHG0041887</td>
+                            <td><small>2026-04-05 10:45:11</small></td>
+                        </tr>
+                        <tr>
+                            <td>5</td>
+                            <td class="vm-name-cell">app-server-04</td>
+                            <td>Ubuntu 22.04</td>
+                            <td>4 vCPU</td>
+                            <td>8192 MB</td>
+                            <td>120 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node02.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.2.53</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> -</div>
+                            </td>
+                            <td><span class="badge-status badge-migrating">migrating</span></td>
+                            <td>-</td>
+                            <td>CHG0041910</td>
+                            <td><small>2026-04-05 14:28:12</small></td>
+                        </tr>
+                        <tr>
+                            <td>6</td>
+                            <td class="vm-name-cell">db-replica-02</td>
+                            <td>RHEL 9.2</td>
+                            <td>8 vCPU</td>
+                            <td>32768 MB</td>
+                            <td>500 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node01.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.3.22</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> -</div>
+                            </td>
+                            <td><span class="badge-status badge-starting">starting</span></td>
+                            <td>-</td>
+                            <td>CHG0041912</td>
+                            <td><small>2026-04-05 14:25:00</small></td>
+                        </tr>
+                        <tr>
+                            <td>7</td>
+                            <td class="vm-name-cell">monitoring-01</td>
+                            <td>CentOS 8</td>
+                            <td>2 vCPU</td>
+                            <td>4096 MB</td>
+                            <td>50 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node02.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.4.10</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> -</div>
+                            </td>
+                            <td><span class="badge-status badge-preparing">preparing</span></td>
+                            <td>-</td>
+                            <td>CHG0041915</td>
+                            <td><small>2026-04-05 13:48:15</small></td>
+                        </tr>
+                        <tr>
+                            <td>8</td>
+                            <td class="vm-name-cell">legacy-app-01</td>
+                            <td>Windows 2019</td>
+                            <td>4 vCPU</td>
+                            <td>16384 MB</td>
+                            <td>250 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node01.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.2.80</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> -</div>
+                            </td>
+                            <td><span class="badge-status badge-failed">failed</span></td>
+                            <td>-</td>
+                            <td>CHG0041905</td>
+                            <td><small>2026-04-05 14:10:07</small></td>
+                        </tr>
+                        <tr>
+                            <td>9</td>
+                            <td class="vm-name-cell">cache-server-01</td>
+                            <td>RHEL 9.1</td>
+                            <td>4 vCPU</td>
+                            <td>16384 MB</td>
+                            <td>40 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node02.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.2.90</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> -</div>
+                                <div><small class="text-secondary">IP:</small> -</div>
+                            </td>
+                            <td><span class="badge-status badge-pending">pending</span></td>
+                            <td>-</td>
+                            <td>-</td>
+                            <td><small>2026-04-05 13:55:22</small></td>
+                        </tr>
+                        <tr>
+                            <td>10</td>
+                            <td class="vm-name-cell">batch-worker-01</td>
+                            <td>RHEL 8.8</td>
+                            <td>16 vCPU</td>
+                            <td>65536 MB</td>
+                            <td>1000 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node01.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.5.10</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> -</div>
+                                <div><small class="text-secondary">IP:</small> -</div>
+                            </td>
+                            <td><span class="badge-status badge-pending">pending</span></td>
+                            <td>-</td>
+                            <td>-</td>
+                            <td><small>2026-04-05 13:55:22</small></td>
+                        </tr>
+                        <tr>
+                            <td>11</td>
+                            <td class="vm-name-cell">db-primary-01</td>
+                            <td>RHEL 9.3</td>
+                            <td>16 vCPU</td>
+                            <td>65536 MB</td>
+                            <td>2000 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node01.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.3.20</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> 172.30.5.30</div>
+                            </td>
+                            <td><span class="badge-status badge-completed">completed</span></td>
+                            <td><span class="badge-status badge-passed">passed</span></td>
+                            <td>CHG0041886</td>
+                            <td><small>2026-04-05 09:15:44</small></td>
+                        </tr>
+                        <tr>
+                            <td>12</td>
+                            <td class="vm-name-cell">api-gateway-01</td>
+                            <td>RHEL 9.2</td>
+                            <td>4 vCPU</td>
+                            <td>8192 MB</td>
+                            <td>60 GB</td>
+                            <td>
+                                <div><small class="text-secondary">Host:</small> esxi-node02.lab.local</div>
+                                <div><small class="text-secondary">IP:</small> 10.10.1.200</div>
+                            </td>
+                            <td>
+                                <div><small class="text-secondary">NS:</small> vm-migrations</div>
+                                <div><small class="text-secondary">IP:</small> 172.30.5.35</div>
+                            </td>
+                            <td><span class="badge-status badge-completed">completed</span></td>
+                            <td><span class="badge-status badge-passed">passed</span></td>
+                            <td>CHG0041890</td>
+                            <td><small>2026-04-05 12:05:30</small></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- AI Assistant Chat Panel (shown open with conversation) -->
+    <button class="ai-chat-toggle" id="aiChatToggle" onclick="toggleChat()" title="AI Migration Assistant">
+        <i class="fas fa-robot"></i>
+    </button>
+    <div class="ai-chat-panel open" id="aiChatPanel">
+        <div class="ai-chat-header">
+            <i class="fas fa-robot"></i>
+            <span>AI Migration Assistant</span>
+            <span class="badge">Claude</span>
+            <button onclick="toggleChat()" style="margin-left:auto;background:none;border:none;color:white;font-size:18px;cursor:pointer;">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div class="ai-chat-messages" id="aiChatMessages">
+            <div class="ai-msg assistant">Hello! I'm your AI Migration Assistant powered by Claude. I can help you:
+
+&#8226; Check migration status and statistics
+&#8226; Discover VMs from VMware vCenter
+&#8226; Migrate VMs to OpenShift Virtualization
+&#8226; Validate migrated VMs
+&#8226; Generate migration reports
+&#8226; Troubleshoot issues
+
+How can I help you today?</div>
+            <div class="ai-msg user">Show me the current migration status</div>
+            <div class="ai-msg assistant">Here's your current migration overview:
+
+Total VMs Discovered: 24
+Migrated: 14 (58.3%)
+In Progress: 3
+Pending: 5
+Failed: 1
+Validated: 12
+
+The migration is progressing well. 1 VM (legacy-app-01) failed due to an incompatible disk format. Would you like me to investigate the failure or proceed with the pending VMs?</div>
+            <div class="ai-msg system">Tools used: get_migration_stats</div>
+            <div class="ai-msg user">What happened with legacy-app-01?</div>
+            <div class="ai-msg assistant">Here are the details for legacy-app-01:
+
+VM: legacy-app-01
+OS: Windows Server 2019
+CPU: 4 vCPU | Memory: 16 GB | Disk: 250 GB
+Source: esxi-node01.lab.local (10.10.2.80)
+Status: FAILED
+SNOW CR: CHG0041905
+
+Failure reason: The VM uses a thick-provisioned eager-zeroed VMDK with an RDM (Raw Device Mapping) that MTV cannot convert directly.
+
+Recommended actions:
+1. Convert RDM to standard VMDK in vCenter first
+2. Then retry the migration
+3. Or use "rollback legacy-app-01" to clean up
+
+Want me to create a ServiceNow incident for this, or attempt the rollback?</div>
+            <div class="ai-msg system">Tools used: get_vm_details, get_recent_events</div>
+            <div class="ai-msg user">Migrate cache-server-01 to OpenShift</div>
+            <div class="ai-msg assistant">Starting migration for cache-server-01:
+
+1. Creating ServiceNow Change Request... Done (CHG0041920)
+2. Creating pre-migration snapshot... Done
+3. Setting up MTV migration plan... Done
+4. Initiating migration to namespace vm-migrations...
+
+Migration is now in progress. I'll update the dashboard automatically. You can track the status in the VM table above.
+
+Current status: MIGRATING
+Estimated time: ~15 minutes (40 GB disk)
+
+Would you like me to notify you when it completes?</div>
+            <div class="ai-msg system">Tools used: migrate_vm, get_vm_details</div>
+        </div>
+        <div class="ai-chat-input">
+            <input type="text" id="aiChatInput" placeholder="Ask about your migration..." value="">
+            <button id="aiChatSend"><i class="fas fa-paper-plane"></i></button>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script>
+        // --- Charts ---
+        const statusCtx = document.getElementById('statusChart').getContext('2d');
+        new Chart(statusCtx, {
+            type: 'doughnut',
+            data: {
+                labels: ['Migrated', 'In Progress', 'Pending', 'Failed', 'Rolled Back'],
+                datasets: [{
+                    data: [14, 3, 5, 1, 1],
+                    backgroundColor: ['#22c55e', '#3b82f6', '#eab308', '#ef4444', '#f97316'],
+                    borderWidth: 0,
+                    hoverOffset: 8
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: '65%',
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { color: '#94a3b8', padding: 12, font: { size: 11 } }
+                    }
+                }
+            }
+        });
+
+        const progressCtx = document.getElementById('progressChart').getContext('2d');
+        new Chart(progressCtx, {
+            type: 'bar',
+            data: {
+                labels: ['Migrated', 'In Progress', 'Pending', 'Failed', 'Validated'],
+                datasets: [{
+                    label: 'VMs',
+                    data: [14, 3, 5, 1, 12],
+                    backgroundColor: ['#22c55e', '#3b82f6', '#eab308', '#ef4444', '#a855f7'],
+                    borderRadius: 6,
+                    barPercentage: 0.6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: '#94a3b8', stepSize: 2 },
+                        grid: { color: 'rgba(148,163,184,0.1)' }
+                    },
+                    x: {
+                        ticks: { color: '#94a3b8' },
+                        grid: { display: false }
+                    }
+                },
+                plugins: { legend: { display: false } }
+            }
+        });
+
+        function toggleChat() {
+            document.getElementById('aiChatPanel').classList.toggle('open');
+        }
+    </script>
+</body>
+</html>
