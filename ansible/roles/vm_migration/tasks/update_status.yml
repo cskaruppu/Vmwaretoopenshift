@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# Update Migration Status - Posts status to dashboard and logs
+# =============================================================================
+
+- name: "Update dashboard status: {{ status }}"
+  ansible.builtin.uri:
+    url: "{{ dashboard_url }}/api/v1/migration/status"
+    method: POST
+    headers:
+      X-API-Key: "{{ dashboard_api_key }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      migration_id: "{{ migration_id }}"
+      vm_name: "{{ vm_name }}"
+      status: "{{ status }}"
+      message: "{{ message }}"
+      timestamp: "{{ ansible_date_time.iso8601 }}"
+      source:
+        vcenter: "{{ vcenter_hostname }}"
+        datacenter: "{{ vcenter_datacenter }}"
+      destination:
+        cluster: "{{ ocp_api_server }}"
+        namespace: "{{ vm_namespace }}"
+    status_code: [200, 201]
+  delegate_to: localhost
+  ignore_errors: true
+
+- name: "Log migration status: {{ status }}"
+  ansible.builtin.debug:
+    msg: "[{{ ansible_date_time.iso8601 }}] {{ vm_name }} - Status: {{ status }} - {{ message }}"

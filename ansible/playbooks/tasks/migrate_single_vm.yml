@@ -1,0 +1,63 @@
+---
+# =============================================================================
+# Migrate a single VM within a batch (with error handling)
+# =============================================================================
+
+- name: "Migrate VM: {{ current_vm_name }}"
+  block:
+    - name: "Create SNOW CR for {{ current_vm_name }}"
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        vm_name: "{{ current_vm_name }}"
+        snow_action: create_change_request
+
+    - name: "Execute migration for {{ current_vm_name }}"
+      ansible.builtin.include_role:
+        name: vm_migration
+      vars:
+        vm_name: "{{ current_vm_name }}"
+
+    - name: "Validate {{ current_vm_name }}"
+      ansible.builtin.include_role:
+        name: migration_validation
+      vars:
+        vm_name: "{{ current_vm_name }}"
+
+    - name: "Setup monitoring for {{ current_vm_name }}"
+      ansible.builtin.include_role:
+        name: monitoring_setup
+      vars:
+        vm_name: "{{ current_vm_name }}"
+
+    - name: "Close SNOW CR for {{ current_vm_name }}"
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        vm_name: "{{ current_vm_name }}"
+        snow_action: update_change_request
+        snow_cr_state: "closed"
+        snow_close_code: "successful"
+        snow_close_notes: "VM {{ current_vm_name }} migrated successfully"
+
+    - name: Record successful migration
+      ansible.builtin.set_fact:
+        migration_results: "{{ migration_results | default([]) + [{'vm': current_vm_name, 'status': 'success'}] }}"
+
+  rescue:
+    - name: "Handle failure for {{ current_vm_name }}"
+      ansible.builtin.debug:
+        msg: "Migration failed for {{ current_vm_name }}: {{ ansible_failed_result.msg | default('Unknown error') }}"
+
+    - name: "Create SNOW Incident for {{ current_vm_name }}"
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        vm_name: "{{ current_vm_name }}"
+        snow_action: create_incident
+        migration_error: "{{ ansible_failed_result.msg | default('Unknown error') }}"
+      ignore_errors: true
+
+    - name: Record failed migration
+      ansible.builtin.set_fact:
+        migration_results: "{{ migration_results | default([]) + [{'vm': current_vm_name, 'status': 'failed', 'error': ansible_failed_result.msg | default('Unknown')}] }}"

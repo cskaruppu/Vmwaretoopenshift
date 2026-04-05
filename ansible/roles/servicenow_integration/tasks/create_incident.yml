@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# Create ServiceNow Incident for Migration Failure
+# =============================================================================
+
+- name: Create Incident in ServiceNow
+  servicenow.itsm.incident:
+    instance:
+      host: "{{ snow_instance_url }}"
+      username: "{{ vault_snow_username }}"
+      password: "{{ vault_snow_password }}"
+    state: new
+    short_description: "VM Migration Failed: {{ vm_name }}"
+    description: |
+      VM Migration Failure Report
+
+      VM Name: {{ vm_name }}
+      Migration ID: {{ migration_id | default('N/A') }}
+      Change Request: {{ snow_cr_number | default('N/A') }}
+
+      Source: VMware vCenter ({{ vcenter_hostname }})
+      Destination: OpenShift Virtualization ({{ ocp_api_server }})
+
+      Error Details:
+      {{ migration_error | default('Migration failed - check Ansible logs for details') }}
+
+      Rollback Status: {{ rollback_status | default('Initiated') }}
+
+      Automated by: Ansible Automation Platform
+    impact: 2
+    urgency: 2
+    assignment_group: "{{ snow_assignment_group }}"
+    category: "{{ snow_category }}"
+    subcategory: "{{ snow_subcategory }}"
+    caller: "{{ vault_snow_username }}"
+    other:
+      u_related_change: "{{ snow_cr_sys_id | default('') }}"
+  register: snow_incident
+
+- name: Store Incident number
+  ansible.builtin.set_fact:
+    snow_inc_number: "{{ snow_incident.record.number }}"
+    snow_inc_sys_id: "{{ snow_incident.record.sys_id }}"
+
+- name: Display Incident info
+  ansible.builtin.debug:
+    msg: |
+      ServiceNow Incident Created:
+      - Number: {{ snow_inc_number }}
+      - Related CR: {{ snow_cr_number | default('N/A') }}

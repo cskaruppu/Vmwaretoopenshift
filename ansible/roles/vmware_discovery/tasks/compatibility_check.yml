@@ -1,0 +1,44 @@
+---
+# =============================================================================
+# VM Compatibility Check - Validates if a VM can be migrated to OCP-V
+# =============================================================================
+
+- name: "Check disk size for {{ vm.name }}"
+  ansible.builtin.set_fact:
+    _disk_check: "{{ (vm.total_disk_gb | float) <= (vm_max_disk_size_gb | float) }}"
+
+- name: "Check OS compatibility for {{ vm.name }}"
+  ansible.builtin.set_fact:
+    _os_check: >-
+      {{
+        vm_supported_os | select('search', vm.guest_os | lower) | list | length > 0
+        or vm_supported_os | length == 0
+      }}
+
+- name: "Check folder exclusion for {{ vm.name }}"
+  ansible.builtin.set_fact:
+    _folder_check: >-
+      {{
+        vm_exclude_folders | select('search', vm.folder) | list | length == 0
+      }}
+
+- name: "Mark VM eligibility for {{ vm.name }}"
+  ansible.builtin.set_fact:
+    vm_inventory: >-
+      {{
+        vm_inventory | map('combine',
+          {'migration_eligible': false, 'ineligible_reason': _reason}
+          if (item.name == vm.name and not (_disk_check and _os_check and _folder_check))
+          else {}
+        ) | list
+      }}
+  vars:
+    _reason: >-
+      {%- if not _disk_check -%}Disk size exceeds {{ vm_max_disk_size_gb }}GB limit
+      {%- elif not _os_check -%}Unsupported OS: {{ vm.guest_os }}
+      {%- elif not _folder_check -%}VM in excluded folder: {{ vm.folder }}
+      {%- else -%}Unknown{%- endif -%}
+  loop: "{{ vm_inventory }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name == vm.name and not (_disk_check and _os_check and _folder_check)

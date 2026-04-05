@@ -1,0 +1,52 @@
+---
+# =============================================================================
+# Playbook: Setup Monitoring for All Migrated VMs
+# Configures Prometheus rules and Grafana dashboards
+# =============================================================================
+- name: Setup monitoring for all migrated VMs
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+
+  tasks:
+    - name: Get all VirtualMachines in target namespace
+      kubernetes.core.k8s_info:
+        api_key: "{{ vault_ocp_token }}"
+        host: "{{ ocp_api_server }}"
+        validate_certs: "{{ ocp_validate_certs }}"
+        api_version: kubevirt.io/v1
+        kind: VirtualMachine
+        namespace: "{{ vm_namespace }}"
+      register: all_vms
+      delegate_to: localhost
+
+    - name: Setup monitoring for each VM
+      ansible.builtin.include_role:
+        name: monitoring_setup
+      vars:
+        vm_name: "{{ item.metadata.name }}"
+      loop: "{{ all_vms.resources }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    - name: Deploy Grafana dashboard ConfigMap
+      kubernetes.core.k8s:
+        api_key: "{{ vault_ocp_token }}"
+        host: "{{ ocp_api_server }}"
+        validate_certs: "{{ ocp_validate_certs }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: grafana-dashboard-vm-migration
+            namespace: openshift-monitoring
+            labels:
+              grafana_dashboard: "true"
+          data:
+            vm-migration-dashboard.json: "{{ lookup('file', '../../monitoring/grafana/dashboards/vm_migration_overview.json') }}"
+      delegate_to: localhost
+      ignore_errors: true

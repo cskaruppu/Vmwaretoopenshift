@@ -1,0 +1,13 @@
+---
+apiVersion: 1
+providers:
+  - name: "VM Migration Dashboards"
+    orgId: 1
+    folder: "VM Migration"
+    type: file
+    disableDeletion: false
+    editable: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards/vm-migration
+      foldersFromFilesStructure: false

@@ -1,0 +1,88 @@
+---
+# =============================================================================
+# VMware to OpenShift Virtualization Migration - Global Variables
+# =============================================================================
+
+# --- VMware vCenter Configuration ---
+vcenter_hostname: "vcenter.example.com"
+vcenter_port: 443
+vcenter_validate_certs: false
+vcenter_datacenter: "Datacenter1"
+vcenter_cluster: "Cluster1"
+vcenter_datastore: "datastore1"
+# Credentials stored in vault.yml
+# vcenter_username: "administrator@vsphere.local"
+# vcenter_password: "<vault>"
+
+# --- OpenShift Configuration ---
+ocp_api_server: "https://api.ocp-cluster.example.com:6443"
+ocp_validate_certs: true
+# ocp_token: "<vault>"
+# ocp_kubeconfig: "<vault>"
+
+# --- Migration Toolkit for Virtualization (MTV) ---
+mtv_namespace: "openshift-mtv"
+mtv_provider_name: "vmware-source"
+mtv_network_map: "network-map-default"
+mtv_storage_map: "storage-map-default"
+
+# --- Target VM Configuration ---
+vm_namespace: "migrated-vms"
+storage_class: "ocs-storagecluster-ceph-rbd"
+vm_network: "default/br-ext"
+vm_run_strategy: "RerunOnFailure"
+
+# --- Migration Settings ---
+migration_batch_size: 5
+migration_timeout: 7200
+migration_poll_interval: 30
+migration_max_retries: 3
+pre_migration_snapshot: true
+cleanup_source_snapshot: true
+power_off_source_after_migration: false
+
+# --- ServiceNow Configuration ---
+snow_instance_url: "https://your-instance.service-now.com"
+# snow_username: "<vault>"
+# snow_password: "<vault>"
+snow_change_template: "VM Migration - VMware to OCP-V"
+snow_assignment_group: "Cloud Infrastructure"
+snow_category: "Infrastructure"
+snow_subcategory: "VM Migration"
+snow_impact: 3
+snow_urgency: 3
+snow_risk: "moderate"
+
+# --- Dashboard Configuration ---
+dashboard_url: "http://dashboard.example.com:5000"
+dashboard_api_key: "{{ vault_dashboard_api_key }}"
+
+# --- Monitoring Configuration ---
+prometheus_url: "https://prometheus-k8s-openshift-monitoring.apps.ocp-cluster.example.com"
+grafana_url: "https://grafana-openshift-monitoring.apps.ocp-cluster.example.com"
+alertmanager_url: "https://alertmanager-main-openshift-monitoring.apps.ocp-cluster.example.com"
+
+# --- Notification Settings ---
+notification_email: "cloud-team@example.com"
+notification_slack_webhook: "{{ vault_slack_webhook }}"
+notification_slack_channel: "#vm-migration"
+
+# --- Migration Report ---
+report_output_dir: "/tmp/migration_reports"
+report_format: "html"
+
+# --- VM Selection Criteria (for batch migration) ---
+vm_include_tags: []
+vm_exclude_tags:
+  - "do-not-migrate"
+vm_include_folders: []
+vm_exclude_folders:
+  - "Templates"
+  - "Infrastructure"
+vm_max_disk_size_gb: 2000
+vm_supported_os:
+  - "rhel"
+  - "centos"
+  - "ubuntu"
+  - "windows"
+  - "sles"

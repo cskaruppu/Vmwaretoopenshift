@@ -1,0 +1,20 @@
+---
+# =============================================================================
+# Process a single batch of VMs for migration
+# =============================================================================
+
+- name: "Display batch {{ batch_index + 1 }} info"
+  ansible.builtin.debug:
+    msg: "Processing batch {{ batch_index + 1 }}: {{ current_batch | join(', ') }}"
+
+- name: Migrate each VM in current batch
+  ansible.builtin.include_tasks: migrate_single_vm.yml
+  loop: "{{ current_batch }}"
+  loop_control:
+    loop_var: current_vm_name
+    label: "{{ current_vm_name }}"
+
+- name: Pause between batches
+  ansible.builtin.pause:
+    seconds: "{{ batch_delay }}"
+  when: batch_index < (vm_batches | length - 1)

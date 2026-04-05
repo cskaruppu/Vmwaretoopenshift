@@ -1,0 +1,17 @@
+---
+- name: Notify migration complete
+  ansible.builtin.debug:
+    msg: "Migration completed for {{ vm_name }}"
+
+- name: Cleanup migration artifacts
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: forklift.konveyor.io/v1beta1
+    kind: Migration
+    namespace: "{{ mtv_namespace }}"
+    name: "migration-{{ migration_id }}"
+    state: absent
+  delegate_to: localhost
+  ignore_errors: true

@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# Example Migration Plan - Use with batch migration playbook
+# Usage: ansible-playbook 03_batch_migrate.yml -e "@migration_plan_example.yml"
+# =============================================================================
+
+# List of VMs to migrate
+vm_list:
+  - "web-server-01"
+  - "web-server-02"
+  - "app-server-01"
+  - "app-server-02"
+  - "db-server-01"
+  - "cache-server-01"
+  - "monitoring-server-01"
+
+# Batch configuration
+batch_size: 3
+batch_delay: 120  # seconds between batches
+
+# Override defaults for this migration plan
+vm_namespace: "production-vms"
+storage_class: "ocs-storagecluster-ceph-rbd"
+pre_migration_snapshot: true
+power_off_source_after_migration: false
+
+# Migration schedule (informational)
+migration_window:
+  start: "2026-04-10T22:00:00Z"
+  end: "2026-04-11T06:00:00Z"
+  timezone: "America/New_York"
+
+# Approval
+requires_approval: true
+approvers:
+  - "cloud-team-lead@example.com"
+  - "change-manager@example.com"

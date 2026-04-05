@@ -1,0 +1,47 @@
+---
+# =============================================================================
+# Playbook: Validate All Migrated VMs
+# Runs post-migration validation on all VMs in the target namespace
+# =============================================================================
+- name: Validate all migrated VMs on OpenShift Virtualization
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+
+  tasks:
+    - name: Get all VirtualMachines in target namespace
+      kubernetes.core.k8s_info:
+        api_key: "{{ vault_ocp_token }}"
+        host: "{{ ocp_api_server }}"
+        validate_certs: "{{ ocp_validate_certs }}"
+        api_version: kubevirt.io/v1
+        kind: VirtualMachine
+        namespace: "{{ vm_namespace }}"
+      register: all_vms
+      delegate_to: localhost
+
+    - name: Display VMs to validate
+      ansible.builtin.debug:
+        msg: "Found {{ all_vms.resources | length }} VMs to validate in {{ vm_namespace }}"
+
+    - name: Validate each VM
+      ansible.builtin.include_role:
+        name: migration_validation
+      vars:
+        vm_name: "{{ item.metadata.name }}"
+      loop: "{{ all_vms.resources }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    - name: Generate validation report
+      ansible.builtin.debug:
+        msg: |
+          ============================================
+          Validation Complete
+          ============================================
+          VMs Validated: {{ all_vms.resources | length }}
+          Namespace: {{ vm_namespace }}
+          ============================================

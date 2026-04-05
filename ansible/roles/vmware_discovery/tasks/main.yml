@@ -1,0 +1,164 @@
+---
+# =============================================================================
+# VMware Discovery Role - Discovers VMs from vCenter for migration planning
+# =============================================================================
+
+- name: Gather VM information from vCenter
+  community.vmware.vmware_vm_info:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    vm_type: vm
+  register: vmware_vm_list
+  delegate_to: localhost
+
+- name: Filter VMs based on selection criteria
+  ansible.builtin.set_fact:
+    candidate_vms: >-
+      {{
+        vmware_vm_list.virtual_machines | selectattr('power_state', 'equalto', 'poweredOn')
+        | rejectattr('guest_name', 'match', 'vCLS.*')
+        | list
+      }}
+
+- name: Exclude VMs with do-not-migrate tag
+  ansible.builtin.set_fact:
+    filtered_vms: >-
+      {{
+        candidate_vms | rejectattr('tags', 'search', 'do-not-migrate')
+        | list
+      }}
+  when: vm_exclude_tags | length > 0
+
+- name: Set filtered_vms when no tag filtering needed
+  ansible.builtin.set_fact:
+    filtered_vms: "{{ candidate_vms }}"
+  when: vm_exclude_tags | length == 0
+
+- name: Gather detailed info for each candidate VM
+  community.vmware.vmware_guest_info:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ item.guest_name }}"
+    schema: vsphere
+  loop: "{{ filtered_vms }}"
+  loop_control:
+    label: "{{ item.guest_name }}"
+  register: vm_details
+  delegate_to: localhost
+
+- name: Gather disk info for each candidate VM
+  community.vmware.vmware_guest_disk_info:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ item.guest_name }}"
+  loop: "{{ filtered_vms }}"
+  loop_control:
+    label: "{{ item.guest_name }}"
+  register: vm_disk_details
+  delegate_to: localhost
+
+- name: Gather network info for each candidate VM
+  community.vmware.vmware_guest_network:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ item.guest_name }}"
+  loop: "{{ filtered_vms }}"
+  loop_control:
+    label: "{{ item.guest_name }}"
+  register: vm_network_details
+  delegate_to: localhost
+
+- name: Build comprehensive VM inventory
+  ansible.builtin.set_fact:
+    vm_inventory: "{{ vm_inventory | default([]) + [_vm_entry] }}"
+  vars:
+    _vm_detail: "{{ vm_details.results[idx] }}"
+    _vm_disk: "{{ vm_disk_details.results[idx] }}"
+    _vm_network: "{{ vm_network_details.results[idx] }}"
+    _vm_entry:
+      name: "{{ item.guest_name }}"
+      uuid: "{{ item.uuid }}"
+      power_state: "{{ item.power_state }}"
+      guest_os: "{{ item.guest_fullname | default('Unknown') }}"
+      cpu_count: "{{ item.cpu_count | default(0) }}"
+      memory_mb: "{{ item.memory_mb | default(0) }}"
+      ip_address: "{{ item.ip_address | default('N/A') }}"
+      total_disk_gb: "{{ _vm_disk.guest_disk_info | default({}) | dict2items | map(attribute='value.capacity_in_kb') | map('int') | sum / 1024 / 1024 | round(2) }}"
+      disk_count: "{{ _vm_disk.guest_disk_info | default({}) | length }}"
+      network_count: "{{ _vm_network.network_info | default([]) | length }}"
+      folder: "{{ item.folder | default('/') }}"
+      cluster: "{{ item.cluster | default('N/A') }}"
+      esxi_hostname: "{{ item.esxi_hostname | default('N/A') }}"
+      migration_eligible: true
+      migration_status: "pending"
+  loop: "{{ filtered_vms }}"
+  loop_control:
+    index_var: idx
+    label: "{{ item.guest_name }}"
+
+- name: Check VM compatibility for migration
+  ansible.builtin.include_tasks: compatibility_check.yml
+  loop: "{{ vm_inventory }}"
+  loop_control:
+    loop_var: vm
+    label: "{{ vm.name }}"
+
+- name: Generate discovery report
+  ansible.builtin.template:
+    src: discovery_report.html.j2
+    dest: "{{ report_output_dir }}/discovery_report_{{ ansible_date_time.date }}.html"
+    mode: "0644"
+  delegate_to: localhost
+
+- name: Save VM inventory to JSON
+  ansible.builtin.copy:
+    content: "{{ vm_inventory | to_nice_json }}"
+    dest: "{{ report_output_dir }}/vm_inventory.json"
+    mode: "0644"
+  delegate_to: localhost
+
+- name: Update dashboard with discovery results
+  ansible.builtin.uri:
+    url: "{{ dashboard_url }}/api/v1/discovery"
+    method: POST
+    headers:
+      X-API-Key: "{{ dashboard_api_key }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      timestamp: "{{ ansible_date_time.iso8601 }}"
+      total_vms_discovered: "{{ vm_inventory | length }}"
+      eligible_vms: "{{ vm_inventory | selectattr('migration_eligible', 'equalto', true) | list | length }}"
+      ineligible_vms: "{{ vm_inventory | selectattr('migration_eligible', 'equalto', false) | list | length }}"
+      vms: "{{ vm_inventory }}"
+    status_code: [200, 201]
+  delegate_to: localhost
+  ignore_errors: true
+
+- name: Display discovery summary
+  ansible.builtin.debug:
+    msg: |
+      ============================================
+      VM Discovery Summary
+      ============================================
+      Total VMs Discovered: {{ vm_inventory | length }}
+      Eligible for Migration: {{ vm_inventory | selectattr('migration_eligible', 'equalto', true) | list | length }}
+      Not Eligible: {{ vm_inventory | selectattr('migration_eligible', 'equalto', false) | list | length }}
+      Total Disk Size: {{ vm_inventory | map(attribute='total_disk_gb') | map('float') | sum | round(2) }} GB
+      Report saved to: {{ report_output_dir }}/discovery_report_{{ ansible_date_time.date }}.html
+      ============================================

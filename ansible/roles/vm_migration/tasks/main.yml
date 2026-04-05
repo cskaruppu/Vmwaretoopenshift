@@ -1,0 +1,298 @@
+---
+# =============================================================================
+# VM Migration Role - Migrates VMs from VMware to OpenShift Virtualization
+# Uses Migration Toolkit for Virtualization (MTV) via Kubernetes API
+# =============================================================================
+
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - vm_name is defined
+      - vm_name | length > 0
+    fail_msg: "vm_name must be defined for migration"
+
+- name: Set migration facts
+  ansible.builtin.set_fact:
+    migration_id: "{{ vm_name | lower | regex_replace('[^a-z0-9-]', '-') }}-{{ ansible_date_time.epoch }}"
+    migration_start_time: "{{ ansible_date_time.iso8601 }}"
+
+- name: Update migration status - Starting
+  ansible.builtin.include_tasks: update_status.yml
+  vars:
+    status: "starting"
+    message: "Migration initiated for {{ vm_name }}"
+
+# --- Pre-Migration Steps ---
+- name: Create pre-migration snapshot on VMware
+  community.vmware.vmware_guest_snapshot:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ vm_name }}"
+    state: present
+    snapshot_name: "pre-migration-{{ migration_id }}"
+    description: "Pre-migration snapshot before OCP-V migration"
+  delegate_to: localhost
+  when: pre_migration_snapshot | bool
+
+- name: Get VM details from vCenter
+  community.vmware.vmware_guest_info:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ vm_name }}"
+    schema: vsphere
+  register: source_vm_info
+  delegate_to: localhost
+
+- name: Update migration status - Preparing
+  ansible.builtin.include_tasks: update_status.yml
+  vars:
+    status: "preparing"
+    message: "Preparing migration resources for {{ vm_name }}"
+
+# --- Ensure Target Namespace Exists ---
+- name: Ensure target namespace exists
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ vm_namespace }}"
+        labels:
+          purpose: migrated-vms
+          managed-by: ansible-migration
+  delegate_to: localhost
+
+# --- Ensure MTV Provider Exists ---
+- name: Check if VMware provider exists in MTV
+  kubernetes.core.k8s_info:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: forklift.konveyor.io/v1beta1
+    kind: Provider
+    namespace: "{{ mtv_namespace }}"
+    name: "{{ mtv_provider_name }}"
+  register: mtv_provider
+  delegate_to: localhost
+
+- name: Create VMware provider in MTV if not exists
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: forklift.konveyor.io/v1beta1
+      kind: Provider
+      metadata:
+        name: "{{ mtv_provider_name }}"
+        namespace: "{{ mtv_namespace }}"
+      spec:
+        type: vsphere
+        url: "https://{{ vcenter_hostname }}/sdk"
+        secret:
+          name: "{{ mtv_provider_name }}-secret"
+          namespace: "{{ mtv_namespace }}"
+  delegate_to: localhost
+  when: mtv_provider.resources | length == 0
+
+# --- Create Network and Storage Mappings ---
+- name: Create NetworkMap for migration
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: forklift.konveyor.io/v1beta1
+      kind: NetworkMap
+      metadata:
+        name: "{{ mtv_network_map }}"
+        namespace: "{{ mtv_namespace }}"
+      spec:
+        map:
+          - source:
+              type: network
+              id: "{{ vm_source_network_id | default('') }}"
+            destination:
+              type: multus
+              name: "{{ vm_network }}"
+        provider:
+          source:
+            name: "{{ mtv_provider_name }}"
+            namespace: "{{ mtv_namespace }}"
+          destination:
+            name: host
+            namespace: "{{ mtv_namespace }}"
+  delegate_to: localhost
+
+- name: Create StorageMap for migration
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: forklift.konveyor.io/v1beta1
+      kind: StorageMap
+      metadata:
+        name: "{{ mtv_storage_map }}"
+        namespace: "{{ mtv_namespace }}"
+      spec:
+        map:
+          - source:
+              id: "{{ vm_source_datastore_id | default('') }}"
+            destination:
+              storageClass: "{{ storage_class }}"
+              accessMode: ReadWriteMany
+        provider:
+          source:
+            name: "{{ mtv_provider_name }}"
+            namespace: "{{ mtv_namespace }}"
+          destination:
+            name: host
+            namespace: "{{ mtv_namespace }}"
+  delegate_to: localhost
+
+# --- Create and Execute Migration Plan ---
+- name: Update migration status - Migrating
+  ansible.builtin.include_tasks: update_status.yml
+  vars:
+    status: "migrating"
+    message: "Creating MTV migration plan for {{ vm_name }}"
+
+- name: Create MTV Migration Plan
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: forklift.konveyor.io/v1beta1
+      kind: Plan
+      metadata:
+        name: "plan-{{ migration_id }}"
+        namespace: "{{ mtv_namespace }}"
+      spec:
+        provider:
+          source:
+            name: "{{ mtv_provider_name }}"
+            namespace: "{{ mtv_namespace }}"
+          destination:
+            name: host
+            namespace: "{{ mtv_namespace }}"
+        map:
+          network:
+            name: "{{ mtv_network_map }}"
+            namespace: "{{ mtv_namespace }}"
+          storage:
+            name: "{{ mtv_storage_map }}"
+            namespace: "{{ mtv_namespace }}"
+        targetNamespace: "{{ vm_namespace }}"
+        vms:
+          - id: "{{ source_vm_info.instance.config.instanceUuid | default(source_vm_info.instance.summary.config.instanceUuid) }}"
+            name: "{{ vm_name }}"
+  register: migration_plan
+  delegate_to: localhost
+
+- name: Create MTV Migration to execute the plan
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: forklift.konveyor.io/v1beta1
+      kind: Migration
+      metadata:
+        name: "migration-{{ migration_id }}"
+        namespace: "{{ mtv_namespace }}"
+      spec:
+        plan:
+          name: "plan-{{ migration_id }}"
+          namespace: "{{ mtv_namespace }}"
+  register: migration_execution
+  delegate_to: localhost
+
+# --- Monitor Migration Progress ---
+- name: Wait for migration to complete
+  kubernetes.core.k8s_info:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: forklift.konveyor.io/v1beta1
+    kind: Migration
+    namespace: "{{ mtv_namespace }}"
+    name: "migration-{{ migration_id }}"
+  register: migration_status_result
+  delegate_to: localhost
+  until: >-
+    migration_status_result.resources[0].status.conditions | default([])
+    | selectattr('type', 'equalto', 'Succeeded') | list | length > 0
+    or
+    migration_status_result.resources[0].status.conditions | default([])
+    | selectattr('type', 'equalto', 'Failed') | list | length > 0
+  retries: "{{ (migration_timeout | int / migration_poll_interval | int) | int }}"
+  delay: "{{ migration_poll_interval }}"
+
+- name: Check if migration succeeded
+  ansible.builtin.set_fact:
+    migration_succeeded: >-
+      {{
+        migration_status_result.resources[0].status.conditions | default([])
+        | selectattr('type', 'equalto', 'Succeeded')
+        | selectattr('status', 'equalto', 'True')
+        | list | length > 0
+      }}
+
+- name: Handle migration failure
+  when: not migration_succeeded
+  block:
+    - name: Update migration status - Failed
+      ansible.builtin.include_tasks: update_status.yml
+      vars:
+        status: "failed"
+        message: "Migration failed for {{ vm_name }}"
+
+    - name: Rollback - Revert to snapshot
+      ansible.builtin.include_tasks: rollback.yml
+      when: pre_migration_snapshot | bool
+
+    - name: Fail the play
+      ansible.builtin.fail:
+        msg: "Migration failed for {{ vm_name }}. Rollback initiated."
+
+- name: Update migration status - Completed
+  ansible.builtin.include_tasks: update_status.yml
+  vars:
+    status: "completed"
+    message: "Migration completed successfully for {{ vm_name }}"
+
+- name: Record migration end time
+  ansible.builtin.set_fact:
+    migration_end_time: "{{ ansible_date_time.iso8601 }}"
+
+- name: Display migration summary
+  ansible.builtin.debug:
+    msg: |
+      ============================================
+      Migration Summary for {{ vm_name }}
+      ============================================
+      Migration ID: {{ migration_id }}
+      Start Time: {{ migration_start_time }}
+      End Time: {{ migration_end_time }}
+      Status: SUCCESS
+      Target Namespace: {{ vm_namespace }}
+      ============================================

@@ -1,0 +1,77 @@
+---
+# =============================================================================
+# Create ServiceNow Change Request for VM Migration
+# =============================================================================
+
+- name: Create Change Request in ServiceNow
+  servicenow.itsm.change_request:
+    instance:
+      host: "{{ snow_instance_url }}"
+      username: "{{ vault_snow_username }}"
+      password: "{{ vault_snow_password }}"
+    state: new
+    type: standard
+    short_description: "VM Migration: {{ vm_name }} - VMware to OpenShift Virtualization"
+    description: |
+      Automated VM Migration Request
+
+      Source Environment:
+      - vCenter: {{ vcenter_hostname }}
+      - Datacenter: {{ vcenter_datacenter }}
+      - VM Name: {{ vm_name }}
+      - VM OS: {{ vm_os | default('N/A') }}
+      - VM CPU: {{ vm_cpu | default('N/A') }} cores
+      - VM Memory: {{ vm_memory | default('N/A') }} MB
+      - VM Disk: {{ vm_disk | default('N/A') }} GB
+
+      Destination Environment:
+      - OpenShift Cluster: {{ ocp_api_server }}
+      - Namespace: {{ vm_namespace }}
+      - Storage Class: {{ storage_class }}
+
+      Migration Method: Migration Toolkit for Virtualization (MTV)
+      Rollback Plan: Revert to pre-migration VMware snapshot
+
+      Automated by: Ansible Automation Platform
+      Migration ID: {{ migration_id | default('TBD') }}
+    category: "{{ snow_category }}"
+    subcategory: "{{ snow_subcategory }}"
+    assignment_group: "{{ snow_assignment_group }}"
+    impact: "{{ snow_impact }}"
+    urgency: "{{ snow_urgency }}"
+    risk: "{{ snow_risk }}"
+    other:
+      u_environment: "Production"
+      u_migration_type: "VMware to OpenShift Virtualization"
+  register: snow_change_request
+
+- name: Store Change Request number
+  ansible.builtin.set_fact:
+    snow_cr_number: "{{ snow_change_request.record.number }}"
+    snow_cr_sys_id: "{{ snow_change_request.record.sys_id }}"
+
+- name: Display Change Request info
+  ansible.builtin.debug:
+    msg: |
+      ServiceNow Change Request Created:
+      - Number: {{ snow_cr_number }}
+      - Sys ID: {{ snow_cr_sys_id }}
+
+- name: Update dashboard with SNOW CR
+  ansible.builtin.uri:
+    url: "{{ dashboard_url }}/api/v1/migration/snow"
+    method: POST
+    headers:
+      X-API-Key: "{{ dashboard_api_key }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      vm_name: "{{ vm_name }}"
+      migration_id: "{{ migration_id | default('') }}"
+      snow_cr_number: "{{ snow_cr_number }}"
+      snow_cr_sys_id: "{{ snow_cr_sys_id }}"
+      action: "change_request_created"
+      timestamp: "{{ ansible_date_time.iso8601 }}"
+    status_code: [200, 201]
+  delegate_to: localhost
+  ignore_errors: true

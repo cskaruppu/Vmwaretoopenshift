@@ -1,0 +1,45 @@
+---
+# =============================================================================
+# Playbook: VM Discovery
+# Discovers all VMs from VMware vCenter and generates migration inventory
+# =============================================================================
+- name: Discover VMs from VMware vCenter
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+
+  pre_tasks:
+    - name: Ensure report output directory exists
+      ansible.builtin.file:
+        path: "{{ report_output_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Display discovery parameters
+      ansible.builtin.debug:
+        msg: |
+          Starting VM Discovery
+          vCenter: {{ vcenter_hostname }}
+          Datacenter: {{ vcenter_datacenter }}
+          Excluded Tags: {{ vm_exclude_tags | join(', ') }}
+          Excluded Folders: {{ vm_exclude_folders | join(', ') }}
+          Max Disk Size: {{ vm_max_disk_size_gb }} GB
+
+  roles:
+    - role: vmware_discovery
+
+  post_tasks:
+    - name: Save discovery results as artifact
+      ansible.builtin.copy:
+        content: |
+          ---
+          discovery_date: "{{ ansible_date_time.iso8601 }}"
+          vcenter: "{{ vcenter_hostname }}"
+          total_vms: {{ vm_inventory | length }}
+          eligible_vms: {{ vm_inventory | selectattr('migration_eligible', 'equalto', true) | list | length }}
+          vm_list: {{ vm_inventory | to_nice_yaml }}
+        dest: "{{ report_output_dir }}/discovery_results.yml"
+        mode: "0644"

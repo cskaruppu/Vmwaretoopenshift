@@ -1,0 +1,304 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "VMware to OpenShift Virtualization - Migration Monitoring Dashboard",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "Migration Overview",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 10 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "id": 2,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "title": "Total Migrated VMs",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "count(kubevirt_vmi_phase_count{phase=\"Running\", namespace=\"migrated-vms\"})",
+          "legendFormat": "Running VMs"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": null }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "id": 3,
+      "title": "VMs Running",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "count(kubevirt_vmi_phase_count{phase=\"Running\", namespace=\"migrated-vms\"} > 0)",
+          "legendFormat": "Running"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 0 }
+            ]
+          }
+        }
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "id": 4,
+      "title": "VMs Not Running",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "count(kubevirt_vmi_phase_count{phase!=\"Running\", namespace=\"migrated-vms\"} > 0) or vector(0)",
+          "legendFormat": "Not Running"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "steps": [
+              { "color": "blue", "value": null }
+            ]
+          },
+          "unit": "decgbytes"
+        }
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "id": 5,
+      "title": "Total Memory Allocated",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(kubevirt_vmi_memory_available_bytes{namespace=\"migrated-vms\"}) / 1024 / 1024 / 1024",
+          "legendFormat": "Total Memory (GB)"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 10,
+      "title": "CPU Metrics",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "spanNulls": false
+          },
+          "unit": "percentunit"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "id": 11,
+      "title": "VM CPU Usage",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "rate(kubevirt_vmi_vcpu_seconds_total{namespace=\"migrated-vms\"}[5m])",
+          "legendFormat": "{{ name }}"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "bytes"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "id": 12,
+      "title": "VM Memory Usage",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "kubevirt_vmi_memory_used_bytes{namespace=\"migrated-vms\"}",
+          "legendFormat": "{{ name }} - Used"
+        },
+        {
+          "expr": "kubevirt_vmi_memory_available_bytes{namespace=\"migrated-vms\"}",
+          "legendFormat": "{{ name }} - Available"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+      "id": 20,
+      "title": "Storage & Network",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "lineWidth": 2, "fillOpacity": 10 },
+          "unit": "Bps"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 15 },
+      "id": 21,
+      "title": "VM Disk I/O",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "rate(kubevirt_vmi_storage_read_traffic_bytes_total{namespace=\"migrated-vms\"}[5m])",
+          "legendFormat": "{{ name }} - Read"
+        },
+        {
+          "expr": "rate(kubevirt_vmi_storage_write_traffic_bytes_total{namespace=\"migrated-vms\"}[5m])",
+          "legendFormat": "{{ name }} - Write"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "lineWidth": 2, "fillOpacity": 10 },
+          "unit": "Bps"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 15 },
+      "id": 22,
+      "title": "VM Network Traffic",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "rate(kubevirt_vmi_network_receive_bytes_total{namespace=\"migrated-vms\"}[5m])",
+          "legendFormat": "{{ name }} - RX"
+        },
+        {
+          "expr": "rate(kubevirt_vmi_network_transmit_bytes_total{namespace=\"migrated-vms\"}[5m])",
+          "legendFormat": "{{ name }} - TX"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+      "id": 30,
+      "title": "VM Status Table",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "filterable": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Phase" },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  { "type": "value", "options": { "Running": { "color": "green", "text": "Running" } } },
+                  { "type": "value", "options": { "Failed": { "color": "red", "text": "Failed" } } },
+                  { "type": "value", "options": { "Pending": { "color": "yellow", "text": "Pending" } } }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "id": 31,
+      "title": "Migrated VM Status",
+      "type": "table",
+      "targets": [
+        {
+          "expr": "kubevirt_vmi_phase_count{namespace=\"migrated-vms\"} > 0",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "__name__": true, "job": true, "instance": true },
+            "renameByName": { "name": "VM Name", "namespace": "Namespace", "phase": "Phase", "node": "Node" }
+          }
+        }
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["vm-migration", "kubevirt", "openshift-virtualization"],
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": false, "text": "migrated-vms", "value": "migrated-vms" },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "definition": "label_values(kubevirt_vmi_phase_count, namespace)",
+        "name": "namespace",
+        "type": "query"
+      }
+    ]
+  },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "VM Migration - OpenShift Virtualization Overview",
+  "uid": "vm-migration-overview"
+}

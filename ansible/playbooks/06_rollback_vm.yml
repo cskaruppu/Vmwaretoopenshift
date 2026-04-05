@@ -1,0 +1,52 @@
+---
+# =============================================================================
+# Playbook: Rollback VM Migration
+# Rolls back a specific VM migration and restores from VMware snapshot
+# Usage: ansible-playbook 06_rollback_vm.yml -e "vm_name=my-vm-01 migration_id=xxx"
+# =============================================================================
+- name: Rollback VM migration
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+
+  pre_tasks:
+    - name: Validate required variables
+      ansible.builtin.assert:
+        that:
+          - vm_name is defined
+          - migration_id is defined
+        fail_msg: "Provide vm_name and migration_id: -e 'vm_name=xxx migration_id=yyy'"
+
+  tasks:
+    - name: Execute rollback
+      ansible.builtin.include_role:
+        name: vm_migration
+        tasks_from: rollback
+
+    - name: Create SNOW incident for rollback
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        snow_action: create_incident
+        migration_error: "Manual rollback requested for {{ vm_name }}"
+        rollback_status: "Completed"
+
+    - name: Update dashboard
+      ansible.builtin.uri:
+        url: "{{ dashboard_url }}/api/v1/migration/status"
+        method: POST
+        headers:
+          X-API-Key: "{{ dashboard_api_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          migration_id: "{{ migration_id }}"
+          vm_name: "{{ vm_name }}"
+          status: "rolled_back"
+          message: "Manual rollback completed"
+          timestamp: "{{ ansible_date_time.iso8601 }}"
+        status_code: [200, 201]
+      ignore_errors: true

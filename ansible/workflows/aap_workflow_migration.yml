@@ -1,0 +1,339 @@
+---
+# =============================================================================
+# AAP Workflow Template Definition
+# VM Migration Workflow - VMware to OpenShift Virtualization
+# Import this into AAP using the AAP API or CLI
+# =============================================================================
+
+workflow_templates:
+  - name: "VM Migration - VMware to OpenShift Virtualization"
+    description: "End-to-end automated VM migration workflow with ITSM integration"
+    organization: "Default"
+    inventory: "Migration Inventory"
+    survey_enabled: true
+    survey_spec:
+      name: "Migration Parameters"
+      description: "Parameters for VM migration"
+      spec:
+        - question_name: "VM Name"
+          variable: "vm_name"
+          type: "text"
+          required: true
+          default: ""
+        - question_name: "Target Namespace"
+          variable: "vm_namespace"
+          type: "text"
+          required: true
+          default: "migrated-vms"
+        - question_name: "Storage Class"
+          variable: "storage_class"
+          type: "multiplechoice"
+          required: true
+          default: "ocs-storagecluster-ceph-rbd"
+          choices:
+            - "ocs-storagecluster-ceph-rbd"
+            - "ocs-storagecluster-cephfs"
+            - "thin"
+        - question_name: "Create Pre-Migration Snapshot"
+          variable: "pre_migration_snapshot"
+          type: "multiplechoice"
+          required: true
+          default: "true"
+          choices:
+            - "true"
+            - "false"
+        - question_name: "Migration Priority"
+          variable: "migration_priority"
+          type: "multiplechoice"
+          required: false
+          default: "normal"
+          choices:
+            - "low"
+            - "normal"
+            - "high"
+            - "critical"
+
+    nodes:
+      # Node 1: VM Discovery & Assessment
+      - identifier: "discovery"
+        unified_job_template:
+          name: "01 - VM Discovery"
+          type: job_template
+        success_nodes:
+          - identifier: "compatibility_check"
+        failure_nodes:
+          - identifier: "notify_failure"
+
+      # Node 2: Compatibility Check
+      - identifier: "compatibility_check"
+        unified_job_template:
+          name: "02 - Compatibility Check"
+          type: job_template
+        success_nodes:
+          - identifier: "create_snow_cr"
+        failure_nodes:
+          - identifier: "notify_failure"
+
+      # Node 3: Create ServiceNow Change Request
+      - identifier: "create_snow_cr"
+        unified_job_template:
+          name: "03 - SNOW Create Change Request"
+          type: job_template
+        success_nodes:
+          - identifier: "approval_gate"
+        failure_nodes:
+          - identifier: "notify_failure"
+
+      # Node 4: Approval Gate
+      - identifier: "approval_gate"
+        unified_job_template:
+          name: "04 - Migration Approval"
+          type: workflow_approval
+          timeout: 86400  # 24 hours
+        success_nodes:
+          - identifier: "pre_migration_snapshot"
+        failure_nodes:
+          - identifier: "cancel_migration"
+
+      # Node 5: Pre-Migration Snapshot
+      - identifier: "pre_migration_snapshot"
+        unified_job_template:
+          name: "05 - Create VMware Snapshot"
+          type: job_template
+        success_nodes:
+          - identifier: "execute_migration"
+        failure_nodes:
+          - identifier: "notify_failure"
+
+      # Node 6: Execute Migration
+      - identifier: "execute_migration"
+        unified_job_template:
+          name: "06 - Execute VM Migration"
+          type: job_template
+        success_nodes:
+          - identifier: "post_migration_validation"
+        failure_nodes:
+          - identifier: "rollback"
+
+      # Node 7: Post-Migration Validation
+      - identifier: "post_migration_validation"
+        unified_job_template:
+          name: "07 - Post-Migration Validation"
+          type: job_template
+        success_nodes:
+          - identifier: "setup_monitoring"
+        failure_nodes:
+          - identifier: "rollback"
+
+      # Node 8: Setup Monitoring
+      - identifier: "setup_monitoring"
+        unified_job_template:
+          name: "08 - Setup VM Monitoring"
+          type: job_template
+        success_nodes:
+          - identifier: "close_snow_cr"
+        failure_nodes:
+          - identifier: "close_snow_cr"
+        always_nodes: []
+
+      # Node 9: Close SNOW Change Request
+      - identifier: "close_snow_cr"
+        unified_job_template:
+          name: "09 - SNOW Close Change Request"
+          type: job_template
+        success_nodes:
+          - identifier: "update_cmdb"
+        failure_nodes: []
+
+      # Node 10: Update CMDB
+      - identifier: "update_cmdb"
+        unified_job_template:
+          name: "10 - SNOW Update CMDB"
+          type: job_template
+        success_nodes:
+          - identifier: "notify_success"
+        failure_nodes: []
+
+      # Node 11: Notify Success
+      - identifier: "notify_success"
+        unified_job_template:
+          name: "11 - Notify Migration Success"
+          type: job_template
+
+      # Rollback Node
+      - identifier: "rollback"
+        unified_job_template:
+          name: "R1 - Rollback Migration"
+          type: job_template
+        always_nodes:
+          - identifier: "create_snow_incident"
+
+      # Create Incident Node
+      - identifier: "create_snow_incident"
+        unified_job_template:
+          name: "R2 - SNOW Create Incident"
+          type: job_template
+        always_nodes:
+          - identifier: "notify_failure"
+
+      # Cancel Migration Node
+      - identifier: "cancel_migration"
+        unified_job_template:
+          name: "C1 - Cancel Migration"
+          type: job_template
+        always_nodes:
+          - identifier: "notify_failure"
+
+      # Notify Failure Node
+      - identifier: "notify_failure"
+        unified_job_template:
+          name: "N1 - Notify Migration Failure"
+          type: job_template
+
+# =============================================================================
+# Job Templates referenced by the workflow
+# =============================================================================
+job_templates:
+  - name: "01 - VM Discovery"
+    description: "Discover VM details from VMware vCenter"
+    playbook: "ansible/playbooks/01_discover_vms.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "VMware vCenter"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+    extra_vars:
+      vm_name: "{{ vm_name }}"
+
+  - name: "02 - Compatibility Check"
+    description: "Check VM compatibility for OCP-V migration"
+    playbook: "ansible/playbooks/01_discover_vms.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "VMware vCenter"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+
+  - name: "03 - SNOW Create Change Request"
+    description: "Create ServiceNow change request for migration"
+    playbook: "ansible/playbooks/02_migrate_vm.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "ServiceNow"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+    limit: "servicenow"
+
+  - name: "06 - Execute VM Migration"
+    description: "Execute the VM migration using MTV"
+    playbook: "ansible/playbooks/02_migrate_vm.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "VMware vCenter"
+      - "OpenShift Cluster"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+    timeout: 7200
+
+  - name: "07 - Post-Migration Validation"
+    description: "Validate migrated VM on OpenShift Virtualization"
+    playbook: "ansible/playbooks/04_validate_all.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "OpenShift Cluster"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+
+  - name: "08 - Setup VM Monitoring"
+    description: "Configure Prometheus/Grafana monitoring"
+    playbook: "ansible/playbooks/05_setup_monitoring.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "OpenShift Cluster"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+
+  - name: "R1 - Rollback Migration"
+    description: "Rollback failed migration"
+    playbook: "ansible/playbooks/06_rollback_vm.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "VMware vCenter"
+      - "OpenShift Cluster"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+
+# =============================================================================
+# Batch Migration Workflow
+# =============================================================================
+  - name: "VM Batch Migration Workflow"
+    description: "Migrate multiple VMs in batches with throttling"
+    playbook: "ansible/playbooks/03_batch_migrate.yml"
+    inventory: "Migration Inventory"
+    credentials:
+      - "VMware vCenter"
+      - "OpenShift Cluster"
+      - "ServiceNow"
+      - "Migration Vault"
+    execution_environment: "Migration EE"
+    survey_enabled: true
+    survey_spec:
+      spec:
+        - question_name: "VM List (comma separated)"
+          variable: "vm_list_csv"
+          type: "textarea"
+          required: true
+        - question_name: "Batch Size"
+          variable: "batch_size"
+          type: "integer"
+          required: true
+          default: 5
+          min: 1
+          max: 20
+
+# =============================================================================
+# Credentials (to be created in AAP)
+# =============================================================================
+credentials:
+  - name: "VMware vCenter"
+    credential_type: "VMware vCenter"
+    inputs:
+      host: "{{ vcenter_hostname }}"
+      username: "{{ vault_vcenter_username }}"
+      password: "{{ vault_vcenter_password }}"
+
+  - name: "OpenShift Cluster"
+    credential_type: "OpenShift or Kubernetes API Bearer Token"
+    inputs:
+      host: "{{ ocp_api_server }}"
+      bearer_token: "{{ vault_ocp_token }}"
+      verify_ssl: true
+
+  - name: "ServiceNow"
+    credential_type: "ServiceNow"
+    inputs:
+      instance: "{{ snow_instance_url }}"
+      username: "{{ vault_snow_username }}"
+      password: "{{ vault_snow_password }}"
+
+# =============================================================================
+# Execution Environment
+# =============================================================================
+execution_environments:
+  - name: "Migration EE"
+    image: "quay.io/your-org/migration-ee:latest"
+    description: "Execution Environment with VMware, K8s, and SNOW collections"
+    dependencies:
+      galaxy:
+        collections:
+          - community.vmware
+          - kubernetes.core
+          - kubevirt.core
+          - servicenow.itsm
+          - community.general
+      python:
+        - pyvmomi>=7.0
+        - kubernetes>=21.0
+        - requests>=2.28
+      system:
+        - qemu-img

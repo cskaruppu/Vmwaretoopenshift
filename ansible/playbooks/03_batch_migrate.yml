@@ -1,0 +1,113 @@
+---
+# =============================================================================
+# Playbook: Batch VM Migration
+# Migrates multiple VMs in batches with throttling
+# Usage: ansible-playbook 03_batch_migrate.yml -e "@migration_plan.yml"
+# =============================================================================
+- name: Batch migrate VMs from VMware to OpenShift Virtualization
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+  vars:
+    # Override with -e "@migration_plan.yml" or -e "vm_list=[vm1,vm2,vm3]"
+    vm_list: []
+    batch_size: "{{ migration_batch_size }}"
+    batch_delay: 60
+
+  pre_tasks:
+    - name: Load VM list from discovery results if not provided
+      ansible.builtin.set_fact:
+        vm_list: >-
+          {{
+            lookup('file', report_output_dir + '/vm_inventory.json') | from_json
+            | selectattr('migration_eligible', 'equalto', true)
+            | map(attribute='name') | list
+          }}
+      when: vm_list | length == 0
+
+    - name: Validate VM list
+      ansible.builtin.assert:
+        that:
+          - vm_list | length > 0
+        fail_msg: "No VMs to migrate. Provide vm_list or run discovery first."
+
+    - name: Display batch migration plan
+      ansible.builtin.debug:
+        msg: |
+          ============================================
+          Batch Migration Plan
+          ============================================
+          Total VMs: {{ vm_list | length }}
+          Batch Size: {{ batch_size }}
+          Number of Batches: {{ ((vm_list | length) / (batch_size | int)) | round(0, 'ceil') | int }}
+          VMs: {{ vm_list | join(', ') }}
+          ============================================
+
+    - name: Update dashboard - Batch migration started
+      ansible.builtin.uri:
+        url: "{{ dashboard_url }}/api/v1/migration/batch"
+        method: POST
+        headers:
+          X-API-Key: "{{ dashboard_api_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          action: "batch_started"
+          total_vms: "{{ vm_list | length }}"
+          batch_size: "{{ batch_size }}"
+          vm_list: "{{ vm_list }}"
+          timestamp: "{{ ansible_date_time.iso8601 }}"
+        status_code: [200, 201]
+      ignore_errors: true
+
+  tasks:
+    - name: Create batches from VM list
+      ansible.builtin.set_fact:
+        vm_batches: "{{ vm_list | batch(batch_size | int) | list }}"
+
+    - name: Process each batch
+      ansible.builtin.include_tasks: ../playbooks/tasks/process_batch.yml
+      loop: "{{ vm_batches }}"
+      loop_control:
+        loop_var: current_batch
+        index_var: batch_index
+        label: "Batch {{ batch_index + 1 }}/{{ vm_batches | length }}"
+
+  post_tasks:
+    - name: Generate batch migration report
+      ansible.builtin.template:
+        src: "../roles/vmware_discovery/templates/discovery_report.html.j2"
+        dest: "{{ report_output_dir }}/batch_migration_report_{{ ansible_date_time.date }}.html"
+        mode: "0644"
+      ignore_errors: true
+
+    - name: Update dashboard - Batch migration completed
+      ansible.builtin.uri:
+        url: "{{ dashboard_url }}/api/v1/migration/batch"
+        method: POST
+        headers:
+          X-API-Key: "{{ dashboard_api_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          action: "batch_completed"
+          total_vms: "{{ vm_list | length }}"
+          migrated: "{{ migration_results | default([]) | selectattr('status', 'equalto', 'success') | list | length }}"
+          failed: "{{ migration_results | default([]) | selectattr('status', 'equalto', 'failed') | list | length }}"
+          timestamp: "{{ ansible_date_time.iso8601 }}"
+        status_code: [200, 201]
+      ignore_errors: true
+
+    - name: Display batch migration summary
+      ansible.builtin.debug:
+        msg: |
+          ============================================
+          Batch Migration Summary
+          ============================================
+          Total VMs Processed: {{ vm_list | length }}
+          Successful: {{ migration_results | default([]) | selectattr('status', 'equalto', 'success') | list | length }}
+          Failed: {{ migration_results | default([]) | selectattr('status', 'equalto', 'failed') | list | length }}
+          ============================================

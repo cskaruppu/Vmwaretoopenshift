@@ -1,0 +1,12 @@
+---
+# =============================================================================
+# ServiceNow ITSM Integration Role
+# Manages Change Requests, Incidents, and CMDB updates
+# =============================================================================
+
+- name: Determine SNOW action
+  ansible.builtin.set_fact:
+    snow_action: "{{ snow_action | default('create_change_request') }}"
+
+- name: Execute requested SNOW action
+  ansible.builtin.include_tasks: "{{ snow_action }}.yml"

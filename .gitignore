@@ -1,0 +1,35 @@
+# Secrets and credentials
+**/vault.yml
+!**/vault.yml.example
+*.pem
+*.key
+*.crt
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+
+# Database
+*.db
+*.sqlite3
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Reports (generated)
+/tmp/migration_reports/
+
+# Ansible
+*.retry
+/tmp/ansible_facts_cache/

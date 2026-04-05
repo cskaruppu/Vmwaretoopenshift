@@ -1,0 +1,79 @@
+---
+# =============================================================================
+# Rollback - Reverts migration and restores VMware snapshot
+# =============================================================================
+
+- name: Update migration status - Rolling back
+  ansible.builtin.include_tasks: update_status.yml
+  vars:
+    status: "rolling_back"
+    message: "Initiating rollback for {{ vm_name }}"
+
+- name: Delete the failed migration object
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: forklift.konveyor.io/v1beta1
+    kind: Migration
+    namespace: "{{ mtv_namespace }}"
+    name: "migration-{{ migration_id }}"
+    state: absent
+  delegate_to: localhost
+  ignore_errors: true
+
+- name: Delete the migration plan
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: forklift.konveyor.io/v1beta1
+    kind: Plan
+    namespace: "{{ mtv_namespace }}"
+    name: "plan-{{ migration_id }}"
+    state: absent
+  delegate_to: localhost
+  ignore_errors: true
+
+- name: Delete any created VirtualMachine on OCP-V
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: kubevirt.io/v1
+    kind: VirtualMachine
+    namespace: "{{ vm_namespace }}"
+    name: "{{ vm_name | lower | regex_replace('[^a-z0-9-]', '-') }}"
+    state: absent
+  delegate_to: localhost
+  ignore_errors: true
+
+- name: Revert to pre-migration snapshot on VMware
+  community.vmware.vmware_guest_snapshot:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ vm_name }}"
+    state: revert
+    snapshot_name: "pre-migration-{{ migration_id }}"
+  delegate_to: localhost
+
+- name: Ensure source VM is powered on after rollback
+  community.vmware.vmware_guest_powerstate:
+    hostname: "{{ vcenter_hostname }}"
+    port: "{{ vcenter_port }}"
+    username: "{{ vault_vcenter_username }}"
+    password: "{{ vault_vcenter_password }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    name: "{{ vm_name }}"
+    state: powered-on
+  delegate_to: localhost
+
+- name: Update migration status - Rolled back
+  ansible.builtin.include_tasks: update_status.yml
+  vars:
+    status: "rolled_back"
+    message: "Rollback completed for {{ vm_name }}. Source VM restored."

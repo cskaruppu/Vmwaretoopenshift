@@ -1,0 +1,109 @@
+---
+# =============================================================================
+# Playbook: Single VM Migration
+# Migrates a single VM from VMware to OpenShift Virtualization
+# Usage: ansible-playbook 02_migrate_vm.yml -e "vm_name=my-vm-01"
+# =============================================================================
+- name: Migrate single VM from VMware to OpenShift Virtualization
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+
+  pre_tasks:
+    - name: Validate VM name is provided
+      ansible.builtin.assert:
+        that:
+          - vm_name is defined
+          - vm_name | length > 0
+        fail_msg: "Please provide vm_name: -e vm_name=<name>"
+
+    - name: Ensure report output directory exists
+      ansible.builtin.file:
+        path: "{{ report_output_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Display migration parameters
+      ansible.builtin.debug:
+        msg: |
+          ============================================
+          VM Migration Parameters
+          ============================================
+          VM Name: {{ vm_name }}
+          Source: {{ vcenter_hostname }}
+          Destination: {{ ocp_api_server }}
+          Namespace: {{ vm_namespace }}
+          Storage Class: {{ storage_class }}
+          Pre-Migration Snapshot: {{ pre_migration_snapshot }}
+          ============================================
+
+  tasks:
+    # Step 1: Create ServiceNow Change Request
+    - name: Create SNOW Change Request
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        snow_action: create_change_request
+
+    # Step 2: Execute Migration
+    - name: Execute VM Migration
+      ansible.builtin.include_role:
+        name: vm_migration
+
+    # Step 3: Post-Migration Validation
+    - name: Validate migrated VM
+      ansible.builtin.include_role:
+        name: migration_validation
+
+    # Step 4: Setup Monitoring
+    - name: Configure monitoring for migrated VM
+      ansible.builtin.include_role:
+        name: monitoring_setup
+
+    # Step 5: Update SNOW CR - Complete
+    - name: Update SNOW Change Request - Completed
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        snow_action: update_change_request
+        snow_cr_state: "closed"
+        snow_close_code: "successful"
+        snow_close_notes: "VM {{ vm_name }} migrated successfully to OpenShift Virtualization"
+        snow_work_notes: |
+          Migration completed successfully.
+          Target: {{ ocp_api_server }}/{{ vm_namespace }}
+          Validation: PASSED
+
+    # Step 6: Update CMDB
+    - name: Update ServiceNow CMDB
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        snow_action: update_cmdb
+
+  rescue:
+    # On failure: create incident and update CR
+    - name: Create SNOW Incident on failure
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        snow_action: create_incident
+        migration_error: "{{ ansible_failed_result.msg | default('Unknown error') }}"
+        rollback_status: "Automated rollback initiated"
+
+    - name: Update SNOW Change Request - Failed
+      ansible.builtin.include_role:
+        name: servicenow_integration
+      vars:
+        snow_action: update_change_request
+        snow_cr_state: "closed"
+        snow_close_code: "unsuccessful"
+        snow_close_notes: "Migration failed for {{ vm_name }}. Incident created: {{ snow_inc_number | default('N/A') }}"
+      when: snow_cr_number is defined
+
+    - name: Report migration failure
+      ansible.builtin.fail:
+        msg: "Migration failed for {{ vm_name }}. SNOW Incident: {{ snow_inc_number | default('N/A') }}"

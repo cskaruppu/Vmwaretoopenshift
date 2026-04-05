@@ -1,0 +1,25 @@
+---
+# =============================================================================
+# VAULT FILE - Encrypt this file with: ansible-vault encrypt vault.yml
+# =============================================================================
+
+# VMware vCenter credentials
+vault_vcenter_username: "administrator@vsphere.local"
+vault_vcenter_password: "CHANGE_ME"
+
+# OpenShift credentials
+vault_ocp_token: "sha256~CHANGE_ME"
+vault_ocp_kubeconfig: |
+  apiVersion: v1
+  kind: Config
+  # ... paste kubeconfig here
+
+# ServiceNow credentials
+vault_snow_username: "admin"
+vault_snow_password: "CHANGE_ME"
+
+# Dashboard API key
+vault_dashboard_api_key: "CHANGE_ME"
+
+# Slack webhook
+vault_slack_webhook: "https://hooks.slack.com/services/CHANGE/ME/HERE"

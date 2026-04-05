@@ -1,0 +1,186 @@
+---
+# =============================================================================
+# Monitoring Setup Role - Configures Prometheus/Grafana for migrated VMs
+# =============================================================================
+
+- name: Set VM resource name
+  ansible.builtin.set_fact:
+    vm_resource_name: "{{ vm_name | lower | regex_replace('[^a-z0-9-]', '-') }}"
+
+# --- Create ServiceMonitor for VM metrics ---
+- name: Create ServiceMonitor for migrated VM
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: monitoring.coreos.com/v1
+      kind: ServiceMonitor
+      metadata:
+        name: "vm-monitor-{{ vm_resource_name }}"
+        namespace: "{{ vm_namespace }}"
+        labels:
+          app: vm-migration-monitoring
+          vm-name: "{{ vm_resource_name }}"
+      spec:
+        selector:
+          matchLabels:
+            kubevirt.io: virt-launcher
+            vm.kubevirt.io/name: "{{ vm_resource_name }}"
+        endpoints:
+          - port: metrics
+            interval: 30s
+            path: /metrics
+  delegate_to: localhost
+
+# --- Create PrometheusRule for alerting ---
+- name: Create PrometheusRule for VM alerts
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: monitoring.coreos.com/v1
+      kind: PrometheusRule
+      metadata:
+        name: "vm-alerts-{{ vm_resource_name }}"
+        namespace: "{{ vm_namespace }}"
+        labels:
+          app: vm-migration-monitoring
+          prometheus: k8s
+          role: alert-rules
+      spec:
+        groups:
+          - name: "migrated-vm-{{ vm_resource_name }}"
+            rules:
+              - alert: VMHighCPUUsage
+                expr: |
+                  rate(kubevirt_vmi_vcpu_seconds_total{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}"}[5m]) > 0.9
+                for: 10m
+                labels:
+                  severity: warning
+                  vm_name: "{{ vm_name }}"
+                  migration_source: vmware
+                annotations:
+                  summary: "High CPU usage on migrated VM {{ vm_name }}"
+                  description: "VM {{ vm_name }} (migrated from VMware) has CPU usage above 90% for 10 minutes."
+
+              - alert: VMHighMemoryUsage
+                expr: |
+                  kubevirt_vmi_memory_used_bytes{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}"} /
+                  kubevirt_vmi_memory_available_bytes{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}"} > 0.9
+                for: 10m
+                labels:
+                  severity: warning
+                  vm_name: "{{ vm_name }}"
+                  migration_source: vmware
+                annotations:
+                  summary: "High memory usage on migrated VM {{ vm_name }}"
+                  description: "VM {{ vm_name }} (migrated from VMware) has memory usage above 90% for 10 minutes."
+
+              - alert: VMNotRunning
+                expr: |
+                  kubevirt_vmi_phase_count{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}", phase="Running"} == 0
+                for: 5m
+                labels:
+                  severity: critical
+                  vm_name: "{{ vm_name }}"
+                  migration_source: vmware
+                annotations:
+                  summary: "Migrated VM {{ vm_name }} is not running"
+                  description: "VM {{ vm_name }} (migrated from VMware) is not in Running phase for 5 minutes."
+
+              - alert: VMDiskIOHigh
+                expr: |
+                  rate(kubevirt_vmi_storage_read_traffic_bytes_total{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}"}[5m])
+                  + rate(kubevirt_vmi_storage_write_traffic_bytes_total{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}"}[5m])
+                  > 100 * 1024 * 1024
+                for: 15m
+                labels:
+                  severity: warning
+                  vm_name: "{{ vm_name }}"
+                annotations:
+                  summary: "High disk I/O on migrated VM {{ vm_name }}"
+                  description: "VM {{ vm_name }} has disk I/O above 100MB/s for 15 minutes."
+
+              - alert: VMNetworkErrors
+                expr: |
+                  rate(kubevirt_vmi_network_receive_errors_total{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}"}[5m])
+                  + rate(kubevirt_vmi_network_transmit_errors_total{name="{{ vm_resource_name }}", namespace="{{ vm_namespace }}"}[5m])
+                  > 0
+                for: 5m
+                labels:
+                  severity: warning
+                  vm_name: "{{ vm_name }}"
+                annotations:
+                  summary: "Network errors on migrated VM {{ vm_name }}"
+                  description: "VM {{ vm_name }} is experiencing network errors."
+  delegate_to: localhost
+
+# --- Configure AlertManager route for SNOW integration ---
+- name: Create AlertManager config for ServiceNow webhook
+  kubernetes.core.k8s:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: alertmanager-snow-webhook
+        namespace: openshift-monitoring
+      type: Opaque
+      stringData:
+        alertmanager.yaml: |
+          route:
+            receiver: default
+            routes:
+              - match:
+                  migration_source: vmware
+                receiver: servicenow-webhook
+                continue: true
+              - match:
+                  migration_source: vmware
+                receiver: slack-notifications
+                continue: true
+          receivers:
+            - name: default
+            - name: servicenow-webhook
+              webhook_configs:
+                - url: '{{ snow_instance_url }}/api/global/em/jsonv2'
+                  send_resolved: true
+                  http_config:
+                    basic_auth:
+                      username: '{{ vault_snow_username }}'
+                      password: '{{ vault_snow_password }}'
+            - name: slack-notifications
+              slack_configs:
+                - api_url: '{{ notification_slack_webhook }}'
+                  channel: '{{ notification_slack_channel }}'
+                  title: '{{ "{{ .CommonAnnotations.summary }}" }}'
+                  text: '{{ "{{ .CommonAnnotations.description }}" }}'
+                  send_resolved: true
+  delegate_to: localhost
+  ignore_errors: true
+
+- name: Display monitoring setup summary
+  ansible.builtin.debug:
+    msg: |
+      ============================================
+      Monitoring Setup for {{ vm_name }}
+      ============================================
+      ServiceMonitor: vm-monitor-{{ vm_resource_name }}
+      PrometheusRules: vm-alerts-{{ vm_resource_name }}
+      Alerts configured:
+        - VMHighCPUUsage (>90% for 10m)
+        - VMHighMemoryUsage (>90% for 10m)
+        - VMNotRunning (down for 5m)
+        - VMDiskIOHigh (>100MB/s for 15m)
+        - VMNetworkErrors (any errors for 5m)
+      Alert destinations:
+        - ServiceNow Event Management
+        - Slack: {{ notification_slack_channel }}
+      ============================================

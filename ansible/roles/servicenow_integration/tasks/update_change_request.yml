@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# Update ServiceNow Change Request
+# =============================================================================
+
+- name: Update Change Request state
+  servicenow.itsm.change_request:
+    instance:
+      host: "{{ snow_instance_url }}"
+      username: "{{ vault_snow_username }}"
+      password: "{{ vault_snow_password }}"
+    state: "{{ snow_cr_state | default('implement') }}"
+    number: "{{ snow_cr_number }}"
+    other:
+      work_notes: "{{ snow_work_notes | default('Migration status updated by Ansible') }}"
+      close_code: "{{ snow_close_code | default(omit) }}"
+      close_notes: "{{ snow_close_notes | default(omit) }}"
+  register: snow_cr_update
+
+- name: Display update result
+  ansible.builtin.debug:
+    msg: "Change Request {{ snow_cr_number }} updated to state: {{ snow_cr_state | default('implement') }}"

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>VM Discovery Report - {{ ansible_date_time.date }}</title>
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+        .header { background: #1a237e; color: white; padding: 20px; border-radius: 8px; margin-bottom: 20px; }
+        .summary { display: flex; gap: 15px; margin-bottom: 20px; }
+        .card { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); flex: 1; text-align: center; }
+        .card h3 { margin: 0; color: #666; font-size: 14px; }
+        .card .value { font-size: 36px; font-weight: bold; margin: 10px 0; }
+        .eligible { color: #4caf50; }
+        .ineligible { color: #f44336; }
+        .total { color: #2196f3; }
+        table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        th { background: #37474f; color: white; padding: 12px; text-align: left; }
+        td { padding: 10px 12px; border-bottom: 1px solid #eee; }
+        tr:hover { background: #f5f5f5; }
+        .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
+        .badge-success { background: #e8f5e9; color: #4caf50; }
+        .badge-danger { background: #ffebee; color: #f44336; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>VMware VM Discovery Report</h1>
+        <p>Generated: {{ ansible_date_time.iso8601 }} | Source: {{ vcenter_hostname }}</p>
+    </div>
+
+    <div class="summary">
+        <div class="card">
+            <h3>Total VMs Discovered</h3>
+            <div class="value total">{{ vm_inventory | length }}</div>
+        </div>
+        <div class="card">
+            <h3>Eligible for Migration</h3>
+            <div class="value eligible">{{ vm_inventory | selectattr('migration_eligible', 'equalto', true) | list | length }}</div>
+        </div>
+        <div class="card">
+            <h3>Not Eligible</h3>
+            <div class="value ineligible">{{ vm_inventory | selectattr('migration_eligible', 'equalto', false) | list | length }}</div>
+        </div>
+        <div class="card">
+            <h3>Total Disk Size</h3>
+            <div class="value">{{ vm_inventory | map(attribute='total_disk_gb') | map('float') | sum | round(2) }} GB</div>
+        </div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>VM Name</th>
+                <th>OS</th>
+                <th>CPUs</th>
+                <th>Memory (MB)</th>
+                <th>Disk (GB)</th>
+                <th>IP Address</th>
+                <th>ESXi Host</th>
+                <th>Eligible</th>
+                <th>Reason</th>
+            </tr>
+        </thead>
+        <tbody>
+{% for vm in vm_inventory | sort(attribute='name') %}
+            <tr>
+                <td>{{ loop.index }}</td>
+                <td><strong>{{ vm.name }}</strong></td>
+                <td>{{ vm.guest_os }}</td>
+                <td>{{ vm.cpu_count }}</td>
+                <td>{{ vm.memory_mb }}</td>
+                <td>{{ vm.total_disk_gb }}</td>
+                <td>{{ vm.ip_address }}</td>
+                <td>{{ vm.esxi_hostname }}</td>
+                <td>
+{% if vm.migration_eligible %}
+                    <span class="badge badge-success">Yes</span>
+{% else %}
+                    <span class="badge badge-danger">No</span>
+{% endif %}
+                </td>
+                <td>{{ vm.ineligible_reason | default('-') }}</td>
+            </tr>
+{% endfor %}
+        </tbody>
+    </table>
+</body>
+</html>

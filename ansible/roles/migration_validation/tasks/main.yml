@@ -1,0 +1,186 @@
+---
+# =============================================================================
+# Post-Migration Validation Role
+# Validates migrated VMs on OpenShift Virtualization
+# =============================================================================
+
+- name: Set VM resource name
+  ansible.builtin.set_fact:
+    vm_resource_name: "{{ vm_name | lower | regex_replace('[^a-z0-9-]', '-') }}"
+
+# --- Check VirtualMachine exists ---
+- name: Verify VirtualMachine resource exists
+  kubernetes.core.k8s_info:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: kubevirt.io/v1
+    kind: VirtualMachine
+    namespace: "{{ vm_namespace }}"
+    name: "{{ vm_resource_name }}"
+  register: vm_resource
+  delegate_to: localhost
+
+- name: Assert VM resource exists
+  ansible.builtin.assert:
+    that:
+      - vm_resource.resources | length > 0
+    fail_msg: "VirtualMachine {{ vm_resource_name }} not found in namespace {{ vm_namespace }}"
+    success_msg: "VirtualMachine {{ vm_resource_name }} exists"
+
+# --- Check VMI (VirtualMachineInstance) is running ---
+- name: Verify VirtualMachineInstance is running
+  kubernetes.core.k8s_info:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: kubevirt.io/v1
+    kind: VirtualMachineInstance
+    namespace: "{{ vm_namespace }}"
+    name: "{{ vm_resource_name }}"
+  register: vmi_resource
+  delegate_to: localhost
+  until: >-
+    vmi_resource.resources | length > 0
+    and vmi_resource.resources[0].status.phase == "Running"
+  retries: 30
+  delay: 10
+
+- name: Assert VMI is running
+  ansible.builtin.assert:
+    that:
+      - vmi_resource.resources | length > 0
+      - vmi_resource.resources[0].status.phase == "Running"
+    fail_msg: "VirtualMachineInstance {{ vm_resource_name }} is not running"
+    success_msg: "VirtualMachineInstance {{ vm_resource_name }} is running"
+
+# --- Validate CPU and Memory ---
+- name: Validate CPU allocation
+  ansible.builtin.assert:
+    that:
+      - vmi_resource.resources[0].spec.domain.cpu.cores | int > 0
+    success_msg: "CPU cores: {{ vmi_resource.resources[0].spec.domain.cpu.cores }}"
+
+- name: Validate memory allocation
+  ansible.builtin.assert:
+    that:
+      - vmi_resource.resources[0].spec.domain.resources.requests.memory is defined
+    success_msg: "Memory: {{ vmi_resource.resources[0].spec.domain.resources.requests.memory }}"
+
+# --- Validate Storage (PVCs) ---
+- name: Get PVCs for the migrated VM
+  kubernetes.core.k8s_info:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: v1
+    kind: PersistentVolumeClaim
+    namespace: "{{ vm_namespace }}"
+    label_selectors:
+      - "vm.kubevirt.io/name={{ vm_resource_name }}"
+  register: vm_pvcs
+  delegate_to: localhost
+
+- name: Validate PVCs are bound
+  ansible.builtin.assert:
+    that:
+      - vm_pvcs.resources | length > 0
+      - vm_pvcs.resources | selectattr('status.phase', 'equalto', 'Bound') | list | length == vm_pvcs.resources | length
+    fail_msg: "Not all PVCs are in Bound state"
+    success_msg: "All {{ vm_pvcs.resources | length }} PVC(s) are Bound"
+
+# --- Validate Network ---
+- name: Check VM network interfaces
+  ansible.builtin.set_fact:
+    vm_interfaces: "{{ vmi_resource.resources[0].status.interfaces | default([]) }}"
+
+- name: Validate VM has network interfaces
+  ansible.builtin.assert:
+    that:
+      - vm_interfaces | length > 0
+    fail_msg: "No network interfaces found on migrated VM"
+    success_msg: "Found {{ vm_interfaces | length }} network interface(s)"
+
+- name: Record VM IP addresses
+  ansible.builtin.set_fact:
+    vm_ip_addresses: "{{ vm_interfaces | map(attribute='ipAddress') | select('defined') | list }}"
+
+- name: Display VM network info
+  ansible.builtin.debug:
+    msg: "VM IP addresses: {{ vm_ip_addresses }}"
+
+# --- Validate Guest Agent (if applicable) ---
+- name: Check for guest agent connectivity
+  kubernetes.core.k8s_info:
+    api_key: "{{ vault_ocp_token }}"
+    host: "{{ ocp_api_server }}"
+    validate_certs: "{{ ocp_validate_certs }}"
+    api_version: kubevirt.io/v1
+    kind: VirtualMachineInstance
+    namespace: "{{ vm_namespace }}"
+    name: "{{ vm_resource_name }}"
+  register: vmi_agent_check
+  delegate_to: localhost
+
+- name: Check guest agent status
+  ansible.builtin.set_fact:
+    guest_agent_connected: >-
+      {{
+        vmi_agent_check.resources[0].status.conditions | default([])
+        | selectattr('type', 'equalto', 'AgentConnected')
+        | selectattr('status', 'equalto', 'True')
+        | list | length > 0
+      }}
+
+- name: Report guest agent status
+  ansible.builtin.debug:
+    msg: "Guest agent connected: {{ guest_agent_connected }}"
+
+# --- Build Validation Report ---
+- name: Build validation results
+  ansible.builtin.set_fact:
+    validation_results:
+      vm_name: "{{ vm_name }}"
+      vm_resource_name: "{{ vm_resource_name }}"
+      namespace: "{{ vm_namespace }}"
+      vm_exists: true
+      vmi_running: true
+      cpu_cores: "{{ vmi_resource.resources[0].spec.domain.cpu.cores }}"
+      memory: "{{ vmi_resource.resources[0].spec.domain.resources.requests.memory }}"
+      pvc_count: "{{ vm_pvcs.resources | length }}"
+      pvcs_bound: true
+      network_interfaces: "{{ vm_interfaces | length }}"
+      ip_addresses: "{{ vm_ip_addresses }}"
+      guest_agent: "{{ guest_agent_connected }}"
+      validation_time: "{{ ansible_date_time.iso8601 }}"
+      status: "passed"
+
+- name: Update dashboard with validation results
+  ansible.builtin.uri:
+    url: "{{ dashboard_url }}/api/v1/migration/validation"
+    method: POST
+    headers:
+      X-API-Key: "{{ dashboard_api_key }}"
+      Content-Type: application/json
+    body_format: json
+    body: "{{ validation_results }}"
+    status_code: [200, 201]
+  delegate_to: localhost
+  ignore_errors: true
+
+- name: Display validation summary
+  ansible.builtin.debug:
+    msg: |
+      ============================================
+      Post-Migration Validation - {{ vm_name }}
+      ============================================
+      VM Resource: {{ vm_resource_name }}
+      VMI Running: YES
+      CPU Cores: {{ validation_results.cpu_cores }}
+      Memory: {{ validation_results.memory }}
+      PVCs Bound: {{ validation_results.pvc_count }}
+      Network IFs: {{ validation_results.network_interfaces }}
+      IP Addresses: {{ vm_ip_addresses | join(', ') }}
+      Guest Agent: {{ guest_agent_connected }}
+      Status: PASSED
+      ============================================

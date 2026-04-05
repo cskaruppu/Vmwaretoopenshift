@@ -1,0 +1,112 @@
+---
+# =============================================================================
+# Prometheus Recording & Alerting Rules for Migrated VMs
+# Deploy to OpenShift monitoring stack
+# =============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: vm-migration-rules
+  namespace: openshift-monitoring
+  labels:
+    prometheus: k8s
+    role: alert-rules
+spec:
+  groups:
+    # --- Recording Rules ---
+    - name: vm_migration_recording_rules
+      interval: 30s
+      rules:
+        - record: vm_migration:cpu_usage:rate5m
+          expr: rate(kubevirt_vmi_vcpu_seconds_total{namespace="migrated-vms"}[5m])
+
+        - record: vm_migration:memory_usage_pct
+          expr: |
+            kubevirt_vmi_memory_used_bytes{namespace="migrated-vms"} /
+            kubevirt_vmi_memory_available_bytes{namespace="migrated-vms"}
+
+        - record: vm_migration:disk_io_bytes:rate5m
+          expr: |
+            rate(kubevirt_vmi_storage_read_traffic_bytes_total{namespace="migrated-vms"}[5m])
+            + rate(kubevirt_vmi_storage_write_traffic_bytes_total{namespace="migrated-vms"}[5m])
+
+        - record: vm_migration:network_bytes:rate5m
+          expr: |
+            rate(kubevirt_vmi_network_receive_bytes_total{namespace="migrated-vms"}[5m])
+            + rate(kubevirt_vmi_network_transmit_bytes_total{namespace="migrated-vms"}[5m])
+
+        - record: vm_migration:total_running_vms
+          expr: count(kubevirt_vmi_phase_count{phase="Running", namespace="migrated-vms"} > 0)
+
+    # --- Alerting Rules ---
+    - name: vm_migration_alerts
+      rules:
+        - alert: MigratedVMDown
+          expr: |
+            kubevirt_vmi_phase_count{phase="Running", namespace="migrated-vms"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            source: vm-migration
+          annotations:
+            summary: "Migrated VM {{ $labels.name }} is down"
+            description: "VM {{ $labels.name }} in namespace {{ $labels.namespace }} is not running for more than 5 minutes."
+            runbook_url: "https://wiki.example.com/runbooks/vm-migration/vm-down"
+
+        - alert: MigratedVMHighCPU
+          expr: vm_migration:cpu_usage:rate5m > 0.9
+          for: 15m
+          labels:
+            severity: warning
+            team: infrastructure
+            source: vm-migration
+          annotations:
+            summary: "Migrated VM {{ $labels.name }} CPU > 90%"
+            description: "VM {{ $labels.name }} has CPU usage above 90% for 15 minutes."
+
+        - alert: MigratedVMHighMemory
+          expr: vm_migration:memory_usage_pct > 0.9
+          for: 15m
+          labels:
+            severity: warning
+            team: infrastructure
+            source: vm-migration
+          annotations:
+            summary: "Migrated VM {{ $labels.name }} memory > 90%"
+            description: "VM {{ $labels.name }} has memory usage above 90% for 15 minutes."
+
+        - alert: MigratedVMHighDiskIO
+          expr: vm_migration:disk_io_bytes:rate5m > 200 * 1024 * 1024
+          for: 30m
+          labels:
+            severity: warning
+            team: infrastructure
+            source: vm-migration
+          annotations:
+            summary: "Migrated VM {{ $labels.name }} disk I/O > 200MB/s"
+            description: "VM {{ $labels.name }} sustained high disk I/O for 30 minutes."
+
+        - alert: MigratedVMNetworkErrors
+          expr: |
+            rate(kubevirt_vmi_network_receive_errors_total{namespace="migrated-vms"}[5m])
+            + rate(kubevirt_vmi_network_transmit_errors_total{namespace="migrated-vms"}[5m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+            team: infrastructure
+            source: vm-migration
+          annotations:
+            summary: "Network errors on migrated VM {{ $labels.name }}"
+            description: "VM {{ $labels.name }} is experiencing network errors."
+
+        - alert: NoMigratedVMsRunning
+          expr: vm_migration:total_running_vms == 0
+          for: 5m
+          labels:
+            severity: critical
+            team: infrastructure
+            source: vm-migration
+          annotations:
+            summary: "No migrated VMs are running"
+            description: "All migrated VMs in namespace migrated-vms are down."

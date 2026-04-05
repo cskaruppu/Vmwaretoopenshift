@@ -1,0 +1,60 @@
+---
+# =============================================================================
+# Update ServiceNow CMDB after successful migration
+# =============================================================================
+
+- name: Search for existing CI in CMDB
+  servicenow.itsm.configuration_item_info:
+    instance:
+      host: "{{ snow_instance_url }}"
+      username: "{{ vault_snow_username }}"
+      password: "{{ vault_snow_password }}"
+    sys_class_name: cmdb_ci_vm_instance
+    query:
+      - name: = {{ vm_name }}
+  register: existing_ci
+
+- name: Update existing CMDB CI with new hosting info
+  servicenow.itsm.configuration_item:
+    instance:
+      host: "{{ snow_instance_url }}"
+      username: "{{ vault_snow_username }}"
+      password: "{{ vault_snow_password }}"
+    sys_class_name: cmdb_ci_vm_instance
+    sys_id: "{{ existing_ci.records[0].sys_id }}"
+    name: "{{ vm_name }}"
+    other:
+      virtual: "true"
+      short_description: "Migrated from VMware to OpenShift Virtualization"
+      u_hosting_platform: "OpenShift Virtualization"
+      u_cluster: "{{ ocp_api_server }}"
+      u_namespace: "{{ vm_namespace }}"
+      u_migration_date: "{{ ansible_date_time.date }}"
+      u_previous_platform: "VMware vSphere"
+      u_previous_host: "{{ vcenter_hostname }}"
+      ip_address: "{{ vm_ip_addresses | default(['N/A']) | first }}"
+  when: existing_ci.records | length > 0
+
+- name: Create new CMDB CI if not exists
+  servicenow.itsm.configuration_item:
+    instance:
+      host: "{{ snow_instance_url }}"
+      username: "{{ vault_snow_username }}"
+      password: "{{ vault_snow_password }}"
+    sys_class_name: cmdb_ci_vm_instance
+    name: "{{ vm_name }}"
+    other:
+      virtual: "true"
+      short_description: "VM migrated from VMware to OpenShift Virtualization"
+      u_hosting_platform: "OpenShift Virtualization"
+      u_cluster: "{{ ocp_api_server }}"
+      u_namespace: "{{ vm_namespace }}"
+      u_migration_date: "{{ ansible_date_time.date }}"
+      ip_address: "{{ vm_ip_addresses | default(['N/A']) | first }}"
+      category: "VM Instance"
+      subcategory: "OpenShift Virtualization"
+  when: existing_ci.records | length == 0
+
+- name: Display CMDB update result
+  ansible.builtin.debug:
+    msg: "CMDB updated for {{ vm_name }} - Platform: OpenShift Virtualization"
