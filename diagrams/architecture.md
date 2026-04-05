@@ -42,12 +42,19 @@ graph TB
         OCV --> VMs
     end
 
+    subgraph AI["AI Layer (Claude)"]
+        Assistant[AI Migration Assistant]
+    end
+
     subgraph Integrations["Integration Layer"]
         SNOW[ServiceNow ITSM]
         Dashboard[Migration Dashboard]
         Monitoring[Prometheus + Grafana]
     end
 
+    Assistant -->|"Natural Language Commands"| AAP
+    Assistant -->|"Query Status"| Dashboard
+    Assistant -->|"Trigger Workflows"| SNOW
     Source -->|"Discovery & Export"| AAP
     AAP -->|"Import & Configure"| Destination
     AAP -->|"Change Requests"| SNOW
@@ -58,6 +65,7 @@ graph TB
     style Source fill:#e74c3c,color:#fff
     style Destination fill:#27ae60,color:#fff
     style AAP fill:#2980b9,color:#fff
+    style AI fill:#8b5cf6,color:#fff
     style Integrations fill:#f39c12,color:#fff
 ```
 

@@ -22,9 +22,10 @@ Automated VM migration from VMware vSphere to Red Hat OpenShift Virtualization u
 
 | Component | Description |
 |-----------|-------------|
+| **AI Migration Assistant** | Claude-powered chatbot for natural language migration control |
 | **Ansible Playbooks** | Discovery, migration, validation, rollback |
 | **AAP Workflows** | Orchestrated multi-step migration workflows |
-| **Migration Dashboard** | Real-time web UI for migration tracking |
+| **Migration Dashboard** | Real-time web UI with embedded AI chat panel |
 | **ServiceNow Integration** | Automated change requests, incident management |
 | **Monitoring** | Prometheus metrics + Grafana dashboards for migrated VMs |
 
@@ -35,6 +36,7 @@ Automated VM migration from VMware vSphere to Red Hat OpenShift Virtualization u
 - Ansible Automation Platform 2.4+
 - ServiceNow instance (for ITSM integration)
 - Python 3.9+ with required libraries
+- Anthropic API key (for AI Migration Assistant)
 
 ### Required Ansible Collections
 
@@ -87,6 +89,26 @@ python app.py
 # Access at http://localhost:5000
 ```
 
+### 5. Launch AI Migration Assistant
+
+```bash
+# Terminal mode (interactive CLI chat)
+export ANTHROPIC_API_KEY="your-api-key"
+./scripts/run_assistant.sh --cli
+
+# API mode (for dashboard integration)
+export ANTHROPIC_API_KEY="your-api-key"
+./scripts/run_assistant.sh --api
+# Then open the dashboard and click the AI chat button (bottom-right)
+```
+
+The AI Assistant understands natural language and can:
+- "Show me the migration status" - queries dashboard stats
+- "List all failed VMs" - filters and displays failed migrations
+- "Migrate web-server-01 to OpenShift" - triggers a full migration workflow
+- "Generate a migration report" - creates a comprehensive status report
+- "Rollback the migration for db-server-02" - initiates safe rollback
+
 ## Project Structure
 
 ```
@@ -102,9 +124,12 @@ python app.py
 │   ├── playbooks/              # Executable playbooks
 │   ├── workflows/              # AAP workflow definitions
 │   └── callback_plugins/       # Custom callback for dashboard
+├── assistant/                  # AI Migration Assistant (Claude-powered)
+│   ├── migration_assistant.py  # Tool-use agent with 12 migration tools
+│   └── requirements.txt        # anthropic SDK + dependencies
 ├── dashboard/                  # Web-based migration dashboard
 │   ├── static/                 # CSS, JS, images
-│   ├── templates/              # HTML templates
+│   ├── templates/              # HTML templates (with embedded AI chat)
 │   └── api/                    # REST API backend
 ├── monitoring/
 │   ├── prometheus/             # Prometheus configs

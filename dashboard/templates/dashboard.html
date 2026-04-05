@@ -156,6 +156,126 @@
             0%, 100% { opacity: 1; }
             50% { opacity: 0.3; }
         }
+        /* --- AI Assistant Chat Panel --- */
+        .ai-chat-toggle {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            width: 56px; height: 56px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            border: none;
+            color: white;
+            font-size: 24px;
+            cursor: pointer;
+            box-shadow: 0 4px 20px rgba(99,102,241,0.4);
+            z-index: 1000;
+            transition: transform 0.2s;
+        }
+        .ai-chat-toggle:hover { transform: scale(1.1); }
+        .ai-chat-panel {
+            position: fixed;
+            bottom: 92px;
+            right: 24px;
+            width: 420px;
+            height: 560px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            display: none;
+            flex-direction: column;
+            z-index: 999;
+            box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+        .ai-chat-panel.open { display: flex; }
+        .ai-chat-header {
+            padding: 14px 18px;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            color: white;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .ai-chat-header .badge { background: rgba(255,255,255,0.2); font-size: 10px; }
+        .ai-chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .ai-msg {
+            max-width: 88%;
+            padding: 10px 14px;
+            border-radius: 12px;
+            font-size: 13px;
+            line-height: 1.5;
+            word-wrap: break-word;
+            white-space: pre-wrap;
+        }
+        .ai-msg.user {
+            align-self: flex-end;
+            background: #6366f1;
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+        .ai-msg.assistant {
+            align-self: flex-start;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            border: 1px solid var(--border-color);
+            border-bottom-left-radius: 4px;
+        }
+        .ai-msg.system {
+            align-self: center;
+            background: transparent;
+            color: var(--text-secondary);
+            font-size: 11px;
+            padding: 4px;
+        }
+        .ai-chat-input {
+            padding: 12px;
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            gap: 8px;
+        }
+        .ai-chat-input input {
+            flex: 1;
+            background: var(--bg-primary);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 8px 12px;
+            color: var(--text-primary);
+            font-size: 13px;
+            outline: none;
+        }
+        .ai-chat-input input:focus { border-color: #6366f1; }
+        .ai-chat-input button {
+            background: #6366f1;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            padding: 8px 14px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .ai-chat-input button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .ai-typing { display: flex; gap: 4px; padding: 4px 0; }
+        .ai-typing span {
+            width: 6px; height: 6px;
+            background: var(--text-secondary);
+            border-radius: 50%;
+            animation: typingBounce 1.2s infinite;
+        }
+        .ai-typing span:nth-child(2) { animation-delay: 0.2s; }
+        .ai-typing span:nth-child(3) { animation-delay: 0.4s; }
+        @keyframes typingBounce {
+            0%, 60%, 100% { transform: translateY(0); }
+            30% { transform: translateY(-6px); }
+        }
         .filter-bar {
             background: var(--bg-secondary);
             border: 1px solid var(--border-color);
@@ -398,6 +518,40 @@
         </div>
     </div>
 
+    <!-- AI Assistant Chat Panel -->
+    <button class="ai-chat-toggle" id="aiChatToggle" onclick="toggleChat()" title="AI Migration Assistant">
+        <i class="fas fa-robot"></i>
+    </button>
+    <div class="ai-chat-panel" id="aiChatPanel">
+        <div class="ai-chat-header">
+            <i class="fas fa-robot"></i>
+            <span>AI Migration Assistant</span>
+            <span class="badge">Claude</span>
+            <button onclick="toggleChat()" style="margin-left:auto;background:none;border:none;color:white;font-size:18px;cursor:pointer;">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div class="ai-chat-messages" id="aiChatMessages">
+            <div class="ai-msg assistant">
+                Hello! I'm your AI Migration Assistant powered by Claude. I can help you:
+
+&#8226; Check migration status and statistics
+&#8226; Discover VMs from VMware vCenter
+&#8226; Migrate VMs to OpenShift Virtualization
+&#8226; Validate migrated VMs
+&#8226; Generate migration reports
+&#8226; Troubleshoot issues
+
+How can I help you today?
+            </div>
+        </div>
+        <div class="ai-chat-input">
+            <input type="text" id="aiChatInput" placeholder="Ask about your migration..."
+                   onkeydown="if(event.key==='Enter')sendAiMessage()">
+            <button id="aiChatSend" onclick="sendAiMessage()"><i class="fas fa-paper-plane"></i></button>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script>
@@ -531,6 +685,79 @@
                 })
                 .catch(err => console.error('Refresh error:', err));
             refreshCounter = refreshInterval;
+        }
+
+        // --- AI Assistant Chat ---
+        const aiSessionId = 'session-' + Date.now();
+        let aiChatOpen = false;
+
+        function toggleChat() {
+            aiChatOpen = !aiChatOpen;
+            document.getElementById('aiChatPanel').classList.toggle('open', aiChatOpen);
+            if (aiChatOpen) document.getElementById('aiChatInput').focus();
+        }
+
+        function addAiMessage(text, role) {
+            const container = document.getElementById('aiChatMessages');
+            const msg = document.createElement('div');
+            msg.className = 'ai-msg ' + role;
+            msg.textContent = text;
+            container.appendChild(msg);
+            container.scrollTop = container.scrollHeight;
+            return msg;
+        }
+
+        function showTypingIndicator() {
+            const container = document.getElementById('aiChatMessages');
+            const indicator = document.createElement('div');
+            indicator.className = 'ai-msg assistant';
+            indicator.id = 'aiTyping';
+            indicator.innerHTML = '<div class="ai-typing"><span></span><span></span><span></span></div>';
+            container.appendChild(indicator);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function removeTypingIndicator() {
+            const el = document.getElementById('aiTyping');
+            if (el) el.remove();
+        }
+
+        async function sendAiMessage() {
+            const input = document.getElementById('aiChatInput');
+            const btn = document.getElementById('aiChatSend');
+            const message = input.value.trim();
+            if (!message) return;
+
+            addAiMessage(message, 'user');
+            input.value = '';
+            btn.disabled = true;
+            showTypingIndicator();
+
+            try {
+                const resp = await fetch('/api/v1/assistant/chat', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ message: message, session_id: aiSessionId })
+                });
+                removeTypingIndicator();
+
+                if (resp.ok) {
+                    const data = await resp.json();
+                    addAiMessage(data.response, 'assistant');
+                    if (data.tools_used && data.tools_used.length > 0) {
+                        addAiMessage('Tools used: ' + data.tools_used.join(', '), 'system');
+                    }
+                    // Auto-refresh dashboard after AI actions
+                    refreshData();
+                } else {
+                    addAiMessage('Sorry, I encountered an error. Please try again.', 'assistant');
+                }
+            } catch (err) {
+                removeTypingIndicator();
+                addAiMessage('Connection error. Make sure the AI Assistant API is running on port 5001.', 'assistant');
+            }
+            btn.disabled = false;
+            input.focus();
         }
     </script>
 </body>

@@ -279,6 +279,38 @@ def api_events():
     return jsonify([dict(e) for e in events])
 
 
+# --- AI Assistant Proxy ---
+@app.route("/api/v1/assistant/chat", methods=["POST"])
+def api_assistant_chat():
+    """Proxy chat requests to the AI assistant API running on port 5001,
+    or return a helpful message if the assistant isn't running."""
+    import requests as req
+    data = request.get_json()
+    assistant_url = os.environ.get("ASSISTANT_URL", "http://localhost:5001")
+    try:
+        resp = req.post(
+            f"{assistant_url}/api/v1/assistant/chat",
+            json=data,
+            timeout=120,
+        )
+        return jsonify(resp.json()), resp.status_code
+    except req.ConnectionError:
+        return jsonify({
+            "response": "The AI Assistant is not running. Start it with:\n\n"
+                        "  export ANTHROPIC_API_KEY='your-key'\n"
+                        "  ./scripts/run_assistant.sh --api\n\n"
+                        "Then try again.",
+            "tools_used": [],
+            "session_id": data.get("session_id", ""),
+        })
+    except req.Timeout:
+        return jsonify({
+            "response": "The AI Assistant took too long to respond. Try a simpler question.",
+            "tools_used": [],
+            "session_id": data.get("session_id", ""),
+        })
+
+
 # --- Initialize ---
 with app.app_context():
     init_db()
